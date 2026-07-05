@@ -15,4 +15,4 @@ OPENAI_BASE_URL="${OPENAI_BASE_URL%/}"
 OPENAI_BASE_URL="${OPENAI_BASE_URL%/v1}"
 export OPENAI_BASE_URL
 
-exec go run ./cmd/minicode "$@"
+exec go run ./cmd/mycode "$@"

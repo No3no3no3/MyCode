@@ -26,6 +26,6 @@ OPENAI_API_KEY
 ## 2. 项目启动方式
 
 项目提供了一个 Bash 启动脚本，用于自动设置模型环境变量并运行 Go 程序。
-需要输入你自己的llm的provider [anthropic | openai ],model,base_url，apkey, 
+需要输入你自己的llm的provider [anthropic | openai ],model,base_url，apkey
 
 -
