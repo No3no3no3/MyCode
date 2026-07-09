@@ -1,4 +1,4 @@
-# MiniCode Go 启动说明
+# MYCode Go 启动说明
 
 ## 1. 这个项目是什么
 
@@ -7,7 +7,7 @@
 项目入口位于：
 
 ```text
-./cmd/minicode
+./cmd/Mycode
 ```
 
 启动后，程序会读取模型配置，例如：
