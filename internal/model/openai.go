@@ -56,7 +56,7 @@ func (o *OpenAI) Next(ctx context.Context, messages []message.Message) (message.
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		if data.Error.Message != "" {
-			return message.Step{}, fmt.Errorf(data.Error.Message)
+			return message.Step{}, fmt.Errorf("%s", data.Error.Message)
 		}
 		return message.Step{}, fmt.Errorf("Model request failed: %d", res.StatusCode)
 	}

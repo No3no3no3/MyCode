@@ -6,15 +6,15 @@ import (
 	"os"
 	"strings"
 
-	"mycode/internal/config"
 	"mycode/internal/cli/manage"
-	"mycode/internal/mcp"
+	"mycode/internal/config"
 	"mycode/internal/core/message"
-	"mycode/internal/model"
 	"mycode/internal/core/permissions"
+	"mycode/internal/mcp"
+	"mycode/internal/model"
 	"mycode/internal/prompt"
-	"mycode/internal/ui/session"
 	"mycode/internal/tools"
+	"mycode/internal/ui/session"
 )
 
 func main() {
@@ -50,6 +50,7 @@ func run(ctx context.Context, argv []string) error {
 	}()
 
 	pm, _ := permissions.New(cwd, config.PermissionsPath(), nil)
+	// 告诉模型“行为规则”和“环境背景”
 	systemPrompt := prompt.Build(ctx, prompt.Args{
 		CWD:               cwd,
 		PermissionSummary: pm.Summary(),

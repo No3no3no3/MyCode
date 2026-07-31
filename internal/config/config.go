@@ -3,10 +3,10 @@ package config
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 type Settings struct {
@@ -87,7 +87,6 @@ func LoadRuntime(cwd string) (Runtime, error) {
 	for key, value := range settings.Env {
 		env[key] = stringify(value)
 	}
-	fmt.Fprintln(os.Stdout, "目前环境变量:", env)
 	for _, item := range os.Environ() {
 		for i := 0; i < len(item); i++ {
 			if item[i] == '=' {
@@ -97,8 +96,8 @@ func LoadRuntime(cwd string) (Runtime, error) {
 		}
 	}
 
-	provider := firstNonEmpty(env["MYCODE_PROVIDER"], "anthropic")
-	model := firstNonEmpty(env["MYCODE_MODEL"], providerModelEnv(provider, env))
+	provider := firstNonEmpty(env["MYCODE_PROVIDER"], settings.Provider, inferProviderFromEnv(env), "anthropic")
+	model := firstNonEmpty(env["MYCODE_MODEL"], settings.Model, providerModelEnv(provider, env))
 	baseURL := firstNonEmpty(providerBaseURLEnv(provider, env), defaultBaseURL(provider))
 	authToken := providerAuthTokenEnv(provider, env)
 	apiKey := providerAPIKeyEnv(provider, env)
@@ -124,8 +123,27 @@ func LoadRuntime(cwd string) (Runtime, error) {
 		APIKey:          apiKey,
 		MaxOutputTokens: maxTokens,
 		MCPServers:      settings.MCPServers,
-		SourceSummary:   "config: " + SettingsPath() + " > " + ClaudeSettingsPath() + " > process.env",
+		SourceSummary:   "config: " + ClaudeSettingsPath() + " < " + MCPPath() + " < " + ProjectMCPPath(cwd) + " < " + SettingsPath() + " < process.env",
 	}, nil
+}
+
+func inferProviderFromEnv(env map[string]string) string {
+	if hasAnyEnv(env, "OPENAI_AUTH_TOKEN", "OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_BASE_URL") {
+		return "openai"
+	}
+	if hasAnyEnv(env, "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "ANTHROPIC_BASE_URL") {
+		return "anthropic"
+	}
+	return ""
+}
+
+func hasAnyEnv(env map[string]string, keys ...string) bool {
+	for _, key := range keys {
+		if strings.TrimSpace(env[key]) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func LoadEffectiveSettings(cwd string) (Settings, error) {

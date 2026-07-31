@@ -43,7 +43,7 @@ func TestBuildIncludesTypeScriptParityBehaviorRules(t *testing.T) {
 		"If a missing preference would materially change the result",
 		"When using read_file, pay attention to the header fields",
 		"Do not stop after a progress update",
-		"After you have used any tool in the current turn",
+		"Prefer <final> for complete answers",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("prompt missing %q:\n%s", want, out)

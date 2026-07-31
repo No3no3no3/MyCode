@@ -48,7 +48,7 @@ type Args struct {
 // - 只有任务真正完成并准备交还控制权时，才用 <final> 开头。
 // - 如果要问用户澄清问题，直接问，不要使用 <final>。
 // - 不要在 progress 更新后停止；发出 <progress> 后，下一步要继续任务。
-// - 当前回合使用过工具后，没有 <final> 的普通状态更新可能会被视为 progress，agent 可能会继续自动运行。
+// - 完成回答时优先使用 <final>，尤其是在工具已经返回足够信息之后。
 //
 // 后面还会按实际情况追加：
 // - Permission context：当前 cwd、额外允许目录、危险命令 allowlist、可信编辑目标等。
@@ -68,7 +68,7 @@ func Build(ctx context.Context, args Args) string {
 		"If the user clearly asked you to build, modify, optimize, or generate something, do the work instead of stopping at a plan.",
 		"If a missing preference would materially change the result, ask one concise follow-up question and wait. Do not choose subjective preferences such as colors, visual style, copy tone, or naming unless the user explicitly told you to decide yourself.",
 		"When using read_file, pay attention to the header fields. If it says TRUNCATED: yes, continue reading with a larger offset before concluding that the file itself is cut off.",
-		"Structured response protocol:\n- When you are still working and will continue with more tool calls, start your text with <progress>.\n- Only when the task is actually complete and you are ready to hand control back, start your text with <final>.\n- If you ask the user a clarifying question, ask it directly instead of using <final>.\n- Do not stop after a progress update. After a <progress> message, continue the task in the next step.\n- After you have used any tool in the current turn, any plain status update without <final> may be treated as progress and the agent may continue automatically.",
+		"Structured response protocol:\n- When you are still working and will continue with more tool calls, start your text with <progress>.\n- Only when the task is actually complete and you are ready to hand control back, start your text with <final>.\n- If you ask the user a clarifying question, ask it directly instead of using <final>.\n- Do not stop after a progress update. After a <progress> message, continue the task in the next step.\n- Prefer <final> for complete answers, especially after tools have returned enough information.",
 	}
 
 	// 把权限管理器的摘要放进 system prompt，让模型知道当前权限边界。

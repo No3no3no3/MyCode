@@ -48,6 +48,7 @@ func RunTurn(ctx context.Context, args Args) ([]message.Message, error) {
 		case message.StepAssistant:
 			content := strings.TrimSpace(next.Content)
 			isEmpty := content == ""
+			// 处理模型返回的 progress 消息，识别“模型还没完成，只是在报进度”的文本，
 			if !isEmpty && shouldTreatAssistantAsProgress(next.Kind, content, sawToolResult) {
 				callProgress(args.OnProgressMessage, content)
 				messages = append(messages, message.ProgressMessage(content))
@@ -58,7 +59,7 @@ func RunTurn(ctx context.Context, args Args) ([]message.Message, error) {
 				}
 				continue
 			}
-
+			// 处理模型返回的空响应，识别“模型还没完成 think阶段，只是没输出”的情况，尝试继续请求后续步骤
 			if isRecoverableThinkingStop(isEmpty, next.Diagnostics) && recoverableThinkingRetries < 3 {
 				recoverableThinkingRetries++
 				progress := "模型返回 pause_turn，正在继续请求后续步骤..."
@@ -72,7 +73,7 @@ func RunTurn(ctx context.Context, args Args) ([]message.Message, error) {
 				pushContinuation(continuation)
 				continue
 			}
-
+			// 处理模型返回的空响应，识别“模型还没完成，只是没输出”的情况，尝试继续请求后续步骤
 			if isEmpty && emptyRetries < 2 {
 				emptyRetries++
 				if sawToolResult {
@@ -82,7 +83,7 @@ func RunTurn(ctx context.Context, args Args) ([]message.Message, error) {
 				}
 				continue
 			}
-
+			// 模型还是没有返回任何有效内容，当前回合不能再继续了，停止并给用户一个说明。
 			if isEmpty {
 				diagnosticsSuffix := formatDiagnostics(next.Diagnostics)
 				fallback := "模型返回空响应，已停止当前回合。请重试，或要求模型继续。"
@@ -96,7 +97,7 @@ func RunTurn(ctx context.Context, args Args) ([]message.Message, error) {
 				callAssistant(args.OnAssistant, fallback)
 				return append(messages, message.AssistantMessage(fallback)), nil
 			}
-
+			// 模型返回了有效内容，直接输出给用户
 			callAssistant(args.OnAssistant, content)
 			return append(messages, message.AssistantMessage(content)), nil
 
@@ -148,7 +149,44 @@ func shouldTreatAssistantAsProgress(kind message.ContentKind, content string, sa
 	if kind == message.ContentFinal || !sawToolResult {
 		return false
 	}
-	return !looksLikeClarifyingQuestion(content)
+	return looksLikeContinuationStatus(content)
+}
+
+func looksLikeContinuationStatus(content string) bool {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" || looksLikeClarifyingQuestion(trimmed) {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	hints := []string{
+		"i will ",
+		"i'll ",
+		"i am going to ",
+		"i'm going to ",
+		"next ",
+		"next,",
+		"continue",
+		"continuing",
+		"will run",
+		"will check",
+		"will inspect",
+		"will update",
+		"will modify",
+		"will search",
+		"will now",
+		"run tests next",
+		"check next",
+		"正在",
+		"继续",
+		"接下来",
+		"下一步",
+		"准备",
+		"我会",
+		"我将",
+		"再查",
+		"再运行",
+	}
+	return containsAny(lower, trimmed, hints)
 }
 
 func formatDiagnostics(diagnostics message.Diagnostics) string {

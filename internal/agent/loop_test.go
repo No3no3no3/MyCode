@@ -121,6 +121,33 @@ func TestRunTurnUsesToolResultStatusAsProgressUnlessClarifyingQuestion(t *testin
 	}
 }
 
+func TestRunTurnStopsForPlainAnswerAfterToolResult(t *testing.T) {
+	model := &scriptedModel{steps: []message.Step{
+		message.ToolCallsStep([]message.ToolCall{{ID: "toolu_1", ToolName: "echo", Input: map[string]any{}}}, "", message.ContentNone, message.Diagnostics{}),
+		message.AssistantStep("今天有世界杯比赛，主要场次是 A 队对 B 队。", message.ContentNone, message.Diagnostics{}),
+	}}
+	out, err := RunTurn(context.Background(), Args{
+		Model: model,
+		Tools: tools.NewRegistry([]tools.Definition{{
+			Name: "echo",
+			Run: func(context.Context, json.RawMessage, tools.Context) tools.Result {
+				return tools.Success("ok")
+			},
+		}}, tools.Metadata{}),
+		Messages: []message.Message{message.SystemMessage("system"), message.UserMessage("今天有没有世界杯比赛")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := out[len(out)-1]
+	if last.Role != message.RoleAssistant || !strings.Contains(last.Content, "今天有世界杯比赛") {
+		t.Fatalf("expected plain answer to stop turn, got %#v", out)
+	}
+	if model.index != 2 {
+		t.Fatalf("model should not be asked for another step, got %d calls", model.index)
+	}
+}
+
 func TestRunTurnStopsForClarifyingQuestionAfterToolResult(t *testing.T) {
 	model := &scriptedModel{steps: []message.Step{
 		message.ToolCallsStep([]message.ToolCall{{ID: "toolu_1", ToolName: "echo", Input: map[string]any{}}}, "", message.ContentNone, message.Diagnostics{}),
