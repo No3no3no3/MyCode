@@ -64,6 +64,11 @@ type promptDescriptor struct {
 	Description string `json:"description,omitempty"`
 }
 
+const (
+	defaultInitializeTimeout = 120 * time.Second
+	protocolVersion          = "2025-06-18"
+)
+
 type stdioClient struct {
 	serverName  string
 	config      config.MCPServerConfig
@@ -77,6 +82,11 @@ type stdioClient struct {
 	pending     map[int]chan rpcResponse
 	stderrMu    sync.Mutex
 	stderrLines []string
+	stderrDone  chan struct{}
+	processMu   sync.Mutex
+	processErr  error
+	processDone chan struct{}
+	processExit bool
 }
 
 // CreateBackedTools connects to the configured MCP servers, discovers their tools, resources, and prompts, and returns a list of wrapped tool definitions that can be used in MyCode.
@@ -134,12 +144,12 @@ func CreateBackedTools(ctx context.Context, cwd string, servers map[string]confi
 			promptIndex[serverName+":"+prompt.Name] = promptEntry{serverName: serverName, prompt: prompt, client: client}
 		}
 		for _, descriptor := range descriptors {
-			descriptor := descriptor
 			wrappedName := "mcp__" + SanitizeToolSegment(serverName) + "__" + SanitizeToolSegment(descriptor.Name)
 			description := strings.TrimSpace(descriptor.Description)
 			if description == "" {
 				description = "Call MCP tool " + descriptor.Name + " from server " + serverName + "."
 			}
+			// 装换成一个新的tools.Definition， 这个Definition的Run方法会调用client.callTool来调用MCP工具
 			definitions = append(definitions, tools.Definition{
 				Name:        wrappedName,
 				Description: description,
@@ -190,12 +200,12 @@ func (c *stdioClient) start(ctx context.Context) error {
 	var lastErr error
 	for _, protocol := range protocolCandidates(c.config.Protocol) {
 		if err := c.spawn(protocol); err != nil {
-			lastErr = err
+			lastErr = fmt.Errorf("MCP %s (%s): failed to start command %q in %s: %w", c.serverName, protocol, c.commandLine(), c.commandCWD(), err)
 			continue
 		}
-		requestCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		requestCtx, cancel := context.WithTimeout(ctx, initializeTimeout())
 		_, err := c.request(requestCtx, "initialize", map[string]any{
-			"protocolVersion": "2024-11-05",
+			"protocolVersion": protocolVersion,
 			"capabilities":    map[string]any{},
 			"clientInfo":      map[string]any{"name": "mycode", "version": "0.1.0"},
 		})
@@ -204,19 +214,29 @@ func (c *stdioClient) start(ctx context.Context) error {
 			_ = c.notify("notifications/initialized", map[string]any{})
 			return nil
 		}
-		lastErr = err
+		lastErr = fmt.Errorf("%w\ncommand: %s\ncwd: %s\ninitializeTimeout: %s", err, c.commandLine(), c.commandCWD(), initializeTimeout())
 		_ = c.close()
 	}
 	return lastErr
 }
 
-func (c *stdioClient) spawn(protocol string) error {
-	commandCWD := c.cwd
-	if c.config.CWD != "" {
-		commandCWD = filepath.Join(c.cwd, c.config.CWD)
+func initializeTimeout() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("MYCODE_MCP_INIT_TIMEOUT"))
+	if raw == "" {
+		return defaultInitializeTimeout
 	}
+	if seconds, err := strconv.Atoi(raw); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
+	}
+	if duration, err := time.ParseDuration(raw); err == nil && duration > 0 {
+		return duration
+	}
+	return defaultInitializeTimeout
+}
+
+func (c *stdioClient) spawn(protocol string) error {
 	cmd := exec.Command(c.config.Command, c.config.Args...)
-	cmd.Dir = commandCWD
+	cmd.Dir = c.commandCWD()
 	cmd.Env = os.Environ()
 	for key, value := range c.config.Env {
 		cmd.Env = append(cmd.Env, key+"="+fmt.Sprint(value))
@@ -236,6 +256,8 @@ func (c *stdioClient) spawn(protocol string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	stderrDone := make(chan struct{})
+	processDone := make(chan struct{})
 	c.cmd = cmd
 	c.stdin = stdin
 	c.reader = bufio.NewReader(stdout)
@@ -243,9 +265,39 @@ func (c *stdioClient) spawn(protocol string) error {
 	c.nextID = 1
 	c.pending = map[int]chan rpcResponse{}
 	c.stderrLines = nil
-	go c.captureStderr(stderr)
+	c.stderrDone = stderrDone
+	c.processDone = processDone
+	//会被多个goroutine同时读写，  如 processStatusLine() 和 stderrText()，所以需要加锁
+	c.processMu.Lock()
+	c.processErr = nil
+	c.processExit = false
+	c.processMu.Unlock()
+	go func() {
+		c.captureStderr(stderr)
+		close(stderrDone)
+	}()
+	go func() {
+		err := cmd.Wait()
+		c.processMu.Lock()
+		c.processErr = err
+		c.processExit = true
+		c.processMu.Unlock()
+		close(processDone)
+	}()
 	go c.readLoop()
 	return nil
+}
+
+func (c *stdioClient) commandCWD() string {
+	if c.config.CWD != "" {
+		return filepath.Join(c.cwd, c.config.CWD)
+	}
+	return c.cwd
+}
+
+func (c *stdioClient) commandLine() string {
+	parts := append([]string{c.config.Command}, c.config.Args...)
+	return strings.Join(parts, " ")
 }
 
 func (c *stdioClient) listTools(ctx context.Context) ([]toolDescriptor, error) {
@@ -331,7 +383,8 @@ func (c *stdioClient) request(ctx context.Context, method string, params any) (a
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
-		return nil, fmt.Errorf("MCP %s: request timed out for %s%s", c.serverName, method, c.stderrSuffix())
+		c.waitForDiagnostics(150 * time.Millisecond)
+		return nil, fmt.Errorf("MCP %s (%s): request timed out for %s%s", c.serverName, c.protocol, method, c.diagnosticsSuffix())
 	case result := <-ch:
 		if result.err != nil {
 			return nil, result.err
@@ -380,7 +433,10 @@ func (c *stdioClient) readMessage() (jsonRPCMessage, error) {
 		return jsonRPCMessage{}, err
 	}
 	var msg jsonRPCMessage
-	return msg, json.Unmarshal(bytes.TrimSpace(data), &msg)
+	if err := json.Unmarshal(bytes.TrimSpace(data), &msg); err != nil {
+		return jsonRPCMessage{}, fmt.Errorf("invalid JSON-RPC message: %w; raw=%q", err, previewBytes(data, 240))
+	}
+	return msg, nil
 }
 
 func (c *stdioClient) readLoop() {
@@ -405,6 +461,10 @@ func (c *stdioClient) readLoop() {
 }
 
 func (c *stdioClient) failPending(err error) {
+	if err != nil {
+		c.waitForDiagnostics(150 * time.Millisecond)
+		err = fmt.Errorf("MCP %s (%s): %v%s", c.serverName, c.protocol, err, c.diagnosticsSuffix())
+	}
 	c.mu.Lock()
 	pending := c.pending
 	c.pending = map[int]chan rpcResponse{}
@@ -433,13 +493,69 @@ func (c *stdioClient) captureStderr(stderr io.Reader) {
 	}
 }
 
-func (c *stdioClient) stderrSuffix() string {
+func (c *stdioClient) waitForDiagnostics(timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	wait := func(done chan struct{}) bool {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return false
+		}
+		timer := time.NewTimer(remaining)
+		defer timer.Stop()
+		select {
+		case <-done:
+			return true
+		case <-timer.C:
+			return false
+		}
+	}
+	if c.stderrDone != nil {
+		if !wait(c.stderrDone) {
+			return
+		}
+	}
+	if c.processDone != nil {
+		select {
+		case <-c.processDone:
+		default:
+			_ = wait(c.processDone)
+		}
+	}
+}
+
+func (c *stdioClient) diagnosticsSuffix() string {
+	lines := []string{}
+	if line := c.processStatusLine(); line != "" {
+		lines = append(lines, line)
+	}
+	if stderr := c.stderrText(); stderr != "" {
+		lines = append(lines, stderr)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "\n" + strings.Join(lines, "\n")
+}
+
+func (c *stdioClient) processStatusLine() string {
+	c.processMu.Lock()
+	defer c.processMu.Unlock()
+	if !c.processExit {
+		return ""
+	}
+	if c.processErr != nil {
+		return "process exited: " + c.processErr.Error()
+	}
+	return "process exited"
+}
+
+func (c *stdioClient) stderrText() string {
 	c.stderrMu.Lock()
 	defer c.stderrMu.Unlock()
 	if len(c.stderrLines) == 0 {
 		return ""
 	}
-	return "\n" + strings.Join(c.stderrLines, "\n")
+	return strings.Join(c.stderrLines, "\n")
 }
 
 func (c *stdioClient) close() error {
@@ -448,7 +564,12 @@ func (c *stdioClient) close() error {
 	}
 	if c.cmd != nil && c.cmd.Process != nil {
 		_ = c.cmd.Process.Kill()
-		_, _ = c.cmd.Process.Wait()
+		if c.processDone != nil {
+			select {
+			case <-c.processDone:
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
 	}
 	c.cmd = nil
 	c.failPending(fmt.Errorf("MCP server %q is not running", c.serverName))
@@ -460,6 +581,9 @@ func readContentLengthMessage(reader io.Reader) ([]byte, error) {
 	buf := make([]byte, 1)
 	for !bytes.Contains(header, []byte("\r\n\r\n")) {
 		if _, err := reader.Read(buf); err != nil {
+			if len(header) > 0 {
+				return nil, fmt.Errorf("%w while reading Content-Length header; partialHeader=%q", err, previewBytes(header, 240))
+			}
 			return nil, err
 		}
 		header = append(header, buf[0])
@@ -473,11 +597,19 @@ func readContentLengthMessage(reader io.Reader) ([]byte, error) {
 		}
 	}
 	if contentLength <= 0 {
-		return nil, fmt.Errorf("missing Content-Length header")
+		return nil, fmt.Errorf("missing Content-Length header; header=%q", previewBytes(header, 240))
 	}
 	body := make([]byte, contentLength)
 	_, err := io.ReadFull(reader, body)
 	return body, err
+}
+
+func previewBytes(data []byte, max int) string {
+	trimmed := strings.TrimSpace(string(data))
+	if len(trimmed) <= max {
+		return trimmed
+	}
+	return trimmed[:max] + "...(truncated)"
 }
 
 type resourceEntry struct {
@@ -738,7 +870,7 @@ func protocolCandidates(protocol string) []string {
 	case "newline-json":
 		return []string{"newline-json"}
 	default:
-		return []string{"content-length", "newline-json"}
+		return []string{"newline-json", "content-length"}
 	}
 }
 
