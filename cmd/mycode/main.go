@@ -60,10 +60,7 @@ func run(ctx context.Context, argv []string) error {
 
 	var adapter message.Model
 	var routerAdapter message.Model
-	mockMode := os.Getenv("MYCODE_MODEL_MODE") == "mock"
-	if mockMode {
-		adapter = model.Mock{}
-	} else if runtimeErr != nil {
+	if runtimeErr != nil {
 		adapter = model.ErrorModel{Err: runtimeErr}
 	} else {
 		adapter, err = model.NewFromRuntime(runtime, toolRegistry)
@@ -124,9 +121,7 @@ func run(ctx context.Context, argv []string) error {
 		return app.RunTUI(ctx)
 	}
 	fmt.Println("MyCode Go")
-	if mockMode {
-		fmt.Println("model: mock/offline")
-	} else if runtimeErr != nil {
+	if runtimeErr != nil {
 		fmt.Println("model: not-configured")
 	} else {
 		fmt.Println("provider:", runtime.Provider)

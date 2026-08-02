@@ -12,7 +12,6 @@ import (
 	"mycode/internal/config"
 	"mycode/internal/core/message"
 	"mycode/internal/core/permissions"
-	"mycode/internal/model"
 	"mycode/internal/tools"
 )
 
@@ -48,7 +47,7 @@ func TestRunOnceHandlesRuntimeSlashCommands(t *testing.T) {
 	s := New(Args{
 		CWD:      dir,
 		Tools:    registry,
-		Model:    model.Mock{},
+		Model:    staticTestModel{},
 		Runtime:  &config.Runtime{Provider: "anthropic", Model: "claude-test", BaseURL: "https://example.test", AuthToken: "token", SourceSummary: "test config"},
 		Messages: []message.Message{message.SystemMessage("system")},
 		Out:      &out,
@@ -74,7 +73,7 @@ func TestRunOncePersistsAgentMessages(t *testing.T) {
 	s := New(Args{
 		CWD:       dir,
 		Tools:     tools.NewRegistry(nil, tools.Metadata{}),
-		Model:     model.Mock{},
+		Model:     staticTestModel{},
 		Messages:  []message.Message{message.SystemMessage("system")},
 		Store:     store,
 		SessionID: "session-1",
@@ -234,6 +233,12 @@ func TestHistoryPersistsLastEntries(t *testing.T) {
 
 type recordingModel struct {
 	seen []message.Message
+}
+
+type staticTestModel struct{}
+
+func (staticTestModel) Next(context.Context, []message.Message) (message.Step, error) {
+	return message.AssistantStep("done", message.ContentFinal, message.Diagnostics{}), nil
 }
 
 func (m *recordingModel) Next(_ context.Context, messages []message.Message) (message.Step, error) {

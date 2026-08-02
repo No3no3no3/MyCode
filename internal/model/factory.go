@@ -16,8 +16,6 @@ func NewFromRuntime(runtime config.Runtime, registry *tools.Registry) (message.M
 		provider = "anthropic"
 	}
 	switch provider {
-	case "mock":
-		return Mock{}, nil
 	case "anthropic", "anthropic-compatible":
 		return NewAnthropic(func(context.Context) (config.Runtime, error) {
 			return runtime, nil

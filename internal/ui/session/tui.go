@@ -316,7 +316,7 @@ func (s *Session) renderTUIScreen(state tuiState, width, height int) string {
 }
 
 func (s *Session) renderHeaderLine(eventCount, width int) string {
-	model := "mock/offline"
+	model := "not-configured"
 	if s.args.Runtime != nil {
 		model = s.args.Runtime.Model
 	}
@@ -338,7 +338,7 @@ func (s *Session) renderHeaderLine(eventCount, width int) string {
 
 // renderHeaderBody
 func (s *Session) renderHeaderBody(eventCount int) string {
-	model := "mock/offline"
+	model := "not-configured"
 	if s.args.Runtime != nil {
 		model = s.args.Runtime.Model
 	}

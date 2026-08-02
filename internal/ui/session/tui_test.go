@@ -12,7 +12,6 @@ import (
 
 	"mycode/internal/core/message"
 	"mycode/internal/core/permissions"
-	"mycode/internal/model"
 	"mycode/internal/tools"
 	"mycode/internal/ui/tui"
 )
@@ -35,7 +34,7 @@ func TestRenderTUIScreenIncludesTranscriptAndPrompt(t *testing.T) {
 	s := New(Args{
 		CWD:      dir,
 		Tools:    tools.NewRegistry(nil, tools.Metadata{}),
-		Model:    model.Mock{},
+		Model:    staticTestModel{},
 		Messages: []message.Message{message.SystemMessage("system")},
 		Out:      &out,
 	})
@@ -60,7 +59,7 @@ func TestRenderTUIScreenFitsViewportHeight(t *testing.T) {
 	s := New(Args{
 		CWD:      dir,
 		Tools:    tools.NewRegistry(nil, tools.Metadata{}),
-		Model:    model.Mock{},
+		Model:    staticTestModel{},
 		Messages: []message.Message{message.SystemMessage("system")},
 	})
 	screen := s.renderTUIScreen(tuiState{
@@ -84,7 +83,7 @@ func TestTerminalNewlinesUseCarriageReturn(t *testing.T) {
 }
 
 func TestTUIHistoryNavigation(t *testing.T) {
-	s := New(Args{Tools: tools.NewRegistry(nil, tools.Metadata{}), Model: model.Mock{}})
+	s := New(Args{Tools: tools.NewRegistry(nil, tools.Metadata{}), Model: staticTestModel{}})
 	state := tuiState{history: []string{"first", "second"}, historyIndex: 2}
 
 	if _, err := s.handleTUIEvent(context.Background(), &state, tui.InputEvent{Kind: tui.EventKey, Name: tui.KeyUp}); err != nil {
@@ -103,7 +102,7 @@ func TestTUIHistoryNavigation(t *testing.T) {
 }
 
 func TestTUIWheelScrollsTranscript(t *testing.T) {
-	s := New(Args{Tools: tools.NewRegistry(nil, tools.Metadata{}), Model: model.Mock{}})
+	s := New(Args{Tools: tools.NewRegistry(nil, tools.Metadata{}), Model: staticTestModel{}})
 	state := tuiState{}
 
 	if _, err := s.handleTUIEvent(context.Background(), &state, tui.InputEvent{Kind: tui.EventWheel, Direction: "up"}); err != nil {
@@ -121,7 +120,7 @@ func TestTUIWheelScrollsTranscript(t *testing.T) {
 }
 
 func TestTUIInputHandlesUTF8Runes(t *testing.T) {
-	s := New(Args{Tools: tools.NewRegistry(nil, tools.Metadata{}), Model: model.Mock{}})
+	s := New(Args{Tools: tools.NewRegistry(nil, tools.Metadata{}), Model: staticTestModel{}})
 	state := tuiState{historyIndex: 0}
 
 	for _, event := range []tui.InputEvent{
@@ -266,7 +265,7 @@ func TestTUIAgentTurnAggregatesSameFileEditTools(t *testing.T) {
 }
 
 func TestRenderTUIScreenCollapsesSuccessfulToolOutputToSummary(t *testing.T) {
-	s := New(Args{CWD: t.TempDir(), Tools: tools.NewRegistry(nil, tools.Metadata{}), Model: model.Mock{}})
+	s := New(Args{CWD: t.TempDir(), Tools: tools.NewRegistry(nil, tools.Metadata{}), Model: staticTestModel{}})
 	screen := s.renderTUIScreen(tuiState{
 		transcript: []transcriptEntry{
 			{kind: "tool", toolName: "read_file", status: "success", body: "FILE: main.go\nOFFSET: 0\nEND: 10\nTOTAL_CHARS: 100\nTRUNCATED: yes - call read_file again with offset 10\n\npackage main"},
@@ -301,7 +300,7 @@ func TestFinishToolResultDoesNotCollapseErrors(t *testing.T) {
 	state := tuiState{}
 	index := appendToolStart(&state, "run_command", map[string]any{"command": "go", "args": []any{"test", "./..."}})
 	finishToolResult(&state, map[string][]int{"run_command": []int{index}}, "run_command", "compiler error\nline 2", true)
-	screen := New(Args{CWD: t.TempDir(), Tools: tools.NewRegistry(nil, tools.Metadata{}), Model: model.Mock{}}).renderTUIScreen(state, 100, 30)
+	screen := New(Args{CWD: t.TempDir(), Tools: tools.NewRegistry(nil, tools.Metadata{}), Model: staticTestModel{}}).renderTUIScreen(state, 100, 30)
 	if !strings.Contains(screen, "compiler error") || !strings.Contains(screen, "line 2") {
 		t.Fatalf("expected error output to stay expanded:\n%s", screen)
 	}
@@ -315,7 +314,7 @@ func TestParseTerminalSize(t *testing.T) {
 }
 
 func TestRenderTUIScreenShowsApprovalPanel(t *testing.T) {
-	s := New(Args{CWD: t.TempDir(), Tools: tools.NewRegistry(nil, tools.Metadata{}), Model: model.Mock{}})
+	s := New(Args{CWD: t.TempDir(), Tools: tools.NewRegistry(nil, tools.Metadata{}), Model: staticTestModel{}})
 	screen := s.renderTUIScreen(tuiState{
 		pendingApproval: &approvalState{
 			request: permissions.Request{

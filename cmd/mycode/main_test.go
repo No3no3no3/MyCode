@@ -33,10 +33,9 @@ func TestParseStartupArgsResume(t *testing.T) {
 	}
 }
 
-func TestRunWithoutRuntimeConfigDoesNotImplicitlyUseMock(t *testing.T) {
+func TestRunWithoutRuntimeConfigUsesErrorModel(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("MYCODE_MODEL_MODE", "")
 	t.Setenv("MYCODE_PROVIDER", "")
 	t.Setenv("MYCODE_MODEL", "")
 	t.Setenv("ANTHROPIC_MODEL", "")
@@ -74,7 +73,7 @@ func TestRunWithoutRuntimeConfigDoesNotImplicitlyUseMock(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := out.String()
-	if !strings.Contains(got, "MyCode Go") || !strings.Contains(got, "model: not-configured") || strings.Contains(got, "Mock mode response") || !strings.Contains(got, "请求失败: No model configured") {
+	if !strings.Contains(got, "MyCode Go") || !strings.Contains(got, "model: not-configured") || !strings.Contains(got, "请求失败: No model configured") {
 		t.Fatalf("unexpected no-config behavior:\n%s", got)
 	}
 }
