@@ -11,19 +11,20 @@ import (
 
 	"mycode/internal/config"
 	"mycode/internal/core/message"
-	"mycode/internal/model"
 	"mycode/internal/core/permissions"
+	"mycode/internal/model"
 	"mycode/internal/tools"
 )
 
 func TestRunOnceExecutesShortcut(t *testing.T) {
 	dir := t.TempDir()
 	registry := tools.Builtins(dir, nil)
+	model := &countingAssistantModel{}
 	var out bytes.Buffer
 	s := New(Args{
 		CWD:      dir,
 		Tools:    registry,
-		Model:    model.Mock{},
+		Model:    model,
 		Messages: []message.Message{message.SystemMessage("system")},
 		Out:      &out,
 	})
@@ -32,6 +33,9 @@ func TestRunOnceExecutesShortcut(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "(empty)") {
 		t.Fatalf("unexpected output: %q", out.String())
+	}
+	if model.calls != 0 {
+		t.Fatalf("shortcut should bypass workflow coordinator, got %d model calls", model.calls)
 	}
 }
 
@@ -86,6 +90,28 @@ func TestRunOncePersistsAgentMessages(t *testing.T) {
 	}
 	if len(loaded.Messages) < 3 || loaded.Messages[1].Role != message.RoleUser || loaded.Messages[len(loaded.Messages)-1].Role != message.RoleAssistant {
 		t.Fatalf("unexpected persisted messages: %#v", loaded.Messages)
+	}
+}
+
+func TestRunOnceRoutesConversationProcessingWithoutCallingAssistant(t *testing.T) {
+	var out bytes.Buffer
+	model := &countingAssistantModel{}
+	s := New(Args{
+		CWD:      t.TempDir(),
+		Tools:    tools.NewRegistry(nil, tools.Metadata{}),
+		Model:    model,
+		Messages: []message.Message{message.SystemMessage("system")},
+		Out:      &out,
+	})
+
+	if err := s.RunOnce(context.Background(), "把今天 Codex 的对话整理一下。"); err != nil {
+		t.Fatal(err)
+	}
+	if model.calls != 0 {
+		t.Fatalf("processing route should not call assistant model, got %d calls", model.calls)
+	}
+	if !strings.Contains(out.String(), "Conversation Processing 尚未实现") {
+		t.Fatalf("unexpected processing output: %q", out.String())
 	}
 }
 
@@ -217,6 +243,15 @@ func (m *recordingModel) Next(_ context.Context, messages []message.Message) (me
 
 type failingModel struct {
 	err error
+}
+
+type countingAssistantModel struct {
+	calls int
+}
+
+func (m *countingAssistantModel) Next(context.Context, []message.Message) (message.Step, error) {
+	m.calls++
+	return message.AssistantStep("assistant", message.ContentFinal, message.Diagnostics{}), nil
 }
 
 func (m failingModel) Next(context.Context, []message.Message) (message.Step, error) {

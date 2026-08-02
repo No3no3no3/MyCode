@@ -15,6 +15,7 @@ import (
 	"mycode/internal/prompt"
 	"mycode/internal/tools"
 	"mycode/internal/ui/session"
+	"mycode/internal/workflow"
 )
 
 func main() {
@@ -58,6 +59,7 @@ func run(ctx context.Context, argv []string) error {
 	})
 
 	var adapter message.Model
+	var routerAdapter message.Model
 	mockMode := os.Getenv("MYCODE_MODEL_MODE") == "mock"
 	if mockMode {
 		adapter = model.Mock{}
@@ -68,7 +70,28 @@ func run(ctx context.Context, argv []string) error {
 		if err != nil {
 			return err
 		}
+		routerRuntime := runtime
+		if routerRuntime.RouterModel != "" {
+			routerRuntime.Model = routerRuntime.RouterModel
+		}
+		if routerRuntime.MaxOutputTokens == 0 || routerRuntime.MaxOutputTokens > 256 {
+			routerRuntime.MaxOutputTokens = 256
+		}
+		routerAdapter, err = model.NewFromRuntime(routerRuntime, tools.NewRegistry(nil, tools.Metadata{}))
+		if err != nil {
+			return err
+		}
 	}
+	coordinator := workflow.NewCoordinator(
+		workflow.NewRouter(routerAdapter),
+		workflow.AssistantHandler{
+			Model:      adapter,
+			Tools:      toolRegistry,
+			CWD:        cwd,
+			Permission: pm,
+		},
+		workflow.UnavailableProcessingHandler{},
+	)
 
 	store := session.Store{Dir: config.SessionsDir()}
 	sessionID := startup.ResumeID
@@ -86,15 +109,16 @@ func run(ctx context.Context, argv []string) error {
 	}
 
 	app := session.New(session.Args{
-		CWD:        cwd,
-		Tools:      toolRegistry,
-		Model:      adapter,
-		Runtime:    runtimePtr(runtime, runtimeErr),
-		Messages:   messages,
-		Permission: pm,
-		History:    session.History{Path: config.HistoryPath()},
-		Store:      store,
-		SessionID:  sessionID,
+		CWD:         cwd,
+		Tools:       toolRegistry,
+		Model:       adapter,
+		Runtime:     runtimePtr(runtime, runtimeErr),
+		Messages:    messages,
+		Permission:  pm,
+		History:     session.History{Path: config.HistoryPath()},
+		Store:       store,
+		SessionID:   sessionID,
+		Coordinator: coordinator,
 	})
 	if isTerminal(os.Stdin) && isTerminal(os.Stdout) {
 		return app.RunTUI(ctx)

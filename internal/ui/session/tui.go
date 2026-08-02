@@ -10,11 +10,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"mycode/internal/agent"
-	"mycode/internal/ui/commands"
-	"mycode/internal/core/message"
 	"mycode/internal/core/permissions"
+	"mycode/internal/ui/commands"
 	"mycode/internal/ui/tui"
+	"mycode/internal/workflow"
 )
 
 type transcriptEntry struct {
@@ -219,7 +218,7 @@ func (s *Session) handleTUIEventWithRender(ctx context.Context, state *tuiState,
 					state.transcript = append(state.transcript, transcriptEntry{kind: "assistant", body: strings.TrimSpace(out.String())})
 				}
 			} else {
-				err = s.runAgentForTUI(ctx, state, input, render)
+				err = s.runWorkflowForTUI(ctx, state, input, render)
 			}
 			state.scroll = 0
 			state.status = "Ready"
@@ -236,15 +235,13 @@ func (s *Session) handleTUIEventWithRender(ctx context.Context, state *tuiState,
 	return false, nil
 }
 
-func (s *Session) runAgentForTUI(ctx context.Context, state *tuiState, input string, render func()) error {
-	messages := append(s.args.Messages, message.UserMessage(input))
+func (s *Session) runWorkflowForTUI(ctx context.Context, state *tuiState, input string, render func()) error {
 	pendingToolEntries := map[string][]int{}
-	next, err := agent.RunTurn(ctx, agent.Args{
-		Model:      s.args.Model,
-		Tools:      s.args.Tools,
-		Messages:   messages,
-		CWD:        s.args.CWD,
-		Permission: s.args.Permission,
+	result, err := s.executeWorkflow(ctx, input, workflow.Events{
+		OnRoute: func(decision workflow.RouteDecision) {
+			state.status = "Working: " + string(decision.Workflow)
+			callRender(render)
+		},
 		OnProgressMessage: func(content string) {
 			state.transcript = append(state.transcript, transcriptEntry{kind: "progress", body: content})
 			callRender(render)
@@ -266,7 +263,7 @@ func (s *Session) runAgentForTUI(ctx context.Context, state *tuiState, input str
 	if err != nil {
 		return err
 	}
-	s.args.Messages = next
+	s.args.Messages = result.Messages
 	return s.persistMessages()
 }
 

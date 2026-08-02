@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"mycode/internal/core/message"
-	"mycode/internal/model"
 	"mycode/internal/core/permissions"
+	"mycode/internal/model"
 	"mycode/internal/tools"
 	"mycode/internal/ui/tui"
 )
@@ -171,6 +171,34 @@ func TestTUIPlainInputAddsProgressAndToolEntries(t *testing.T) {
 	got := strings.Join(kinds, ",")
 	if !strings.Contains(got, "user,progress,tool,assistant") {
 		t.Fatalf("unexpected transcript kinds %q entries=%#v", got, state.transcript)
+	}
+}
+
+func TestTUIRoutesConversationProcessingWithoutCallingAssistant(t *testing.T) {
+	model := &countingAssistantModel{}
+	s := New(Args{
+		CWD:      t.TempDir(),
+		Tools:    tools.NewRegistry(nil, tools.Metadata{}),
+		Model:    model,
+		Messages: []message.Message{message.SystemMessage("system")},
+	})
+	input := "整理这段 ChatGPT 对话并加入知识库。"
+	state := tuiState{input: input, cursor: len(input), historyIndex: 0}
+
+	if _, err := s.handleTUIEvent(context.Background(), &state, tui.InputEvent{Kind: tui.EventKey, Name: tui.KeyReturn}); err != nil {
+		t.Fatal(err)
+	}
+	if model.calls != 0 {
+		t.Fatalf("processing route should not call assistant model, got %d calls", model.calls)
+	}
+	found := false
+	for _, entry := range state.transcript {
+		if entry.kind == "assistant" && strings.Contains(entry.body, "Conversation Processing 尚未实现") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("processing result missing from transcript: %#v", state.transcript)
 	}
 }
 

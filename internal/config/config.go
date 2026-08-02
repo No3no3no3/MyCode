@@ -13,6 +13,7 @@ type Settings struct {
 	Env             map[string]any             `json:"env,omitempty"`
 	Provider        string                     `json:"provider,omitempty"`
 	Model           string                     `json:"model,omitempty"`
+	RouterModel     string                     `json:"routerModel,omitempty"`
 	MaxOutputTokens int                        `json:"maxOutputTokens,omitempty"`
 	MCPServers      map[string]MCPServerConfig `json:"mcpServers,omitempty"`
 }
@@ -29,6 +30,7 @@ type MCPServerConfig struct {
 type Runtime struct {
 	Provider        string
 	Model           string
+	RouterModel     string
 	BaseURL         string
 	AuthToken       string
 	APIKey          string
@@ -98,6 +100,7 @@ func LoadRuntime(cwd string) (Runtime, error) {
 
 	provider := firstNonEmpty(env["MYCODE_PROVIDER"], settings.Provider, inferProviderFromEnv(env), "anthropic")
 	model := firstNonEmpty(env["MYCODE_MODEL"], settings.Model, providerModelEnv(provider, env))
+	routerModel := firstNonEmpty(env["MYCODE_ROUTER_MODEL"], settings.RouterModel, model)
 	baseURL := firstNonEmpty(providerBaseURLEnv(provider, env), defaultBaseURL(provider))
 	authToken := providerAuthTokenEnv(provider, env)
 	apiKey := providerAPIKeyEnv(provider, env)
@@ -118,6 +121,7 @@ func LoadRuntime(cwd string) (Runtime, error) {
 	return Runtime{
 		Provider:        provider,
 		Model:           model,
+		RouterModel:     routerModel,
 		BaseURL:         baseURL,
 		AuthToken:       authToken,
 		APIKey:          apiKey,
@@ -247,6 +251,9 @@ func mergeSettings(base, override Settings) Settings {
 	}
 	if override.Model != "" {
 		out.Model = override.Model
+	}
+	if override.RouterModel != "" {
+		out.RouterModel = override.RouterModel
 	}
 	if override.MaxOutputTokens != 0 {
 		out.MaxOutputTokens = override.MaxOutputTokens

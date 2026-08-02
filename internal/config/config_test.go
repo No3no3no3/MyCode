@@ -36,6 +36,9 @@ func TestLoadRuntimeConfigMergesSettingsAndEnv(t *testing.T) {
 	if runtime.Model != "claude-test" || runtime.BaseURL != "https://example.test" {
 		t.Fatalf("unexpected runtime: %#v", runtime)
 	}
+	if runtime.RouterModel != "claude-test" {
+		t.Fatalf("router model should default to main model, got %q", runtime.RouterModel)
+	}
 	if runtime.AuthToken != "env-token" {
 		t.Fatalf("expected env auth token, got %q", runtime.AuthToken)
 	}
@@ -56,10 +59,11 @@ func TestLoadRuntimeSupportsOpenAIProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(mycodeDir, "settings.json"), []byte(`{
-		"provider": "openai",
-		"model": "gpt-test",
-		"env": {"OPENAI_BASE_URL": "https://openai.example.test"}
-	}`), 0o644); err != nil {
+			"provider": "openai",
+			"model": "gpt-test",
+			"routerModel": "gpt-router-test",
+			"env": {"OPENAI_BASE_URL": "https://openai.example.test"}
+		}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -67,7 +71,7 @@ func TestLoadRuntimeSupportsOpenAIProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.Provider != "openai" || runtime.Model != "gpt-test" || runtime.BaseURL != "https://openai.example.test" || runtime.APIKey != "openai-key" {
+	if runtime.Provider != "openai" || runtime.Model != "gpt-test" || runtime.RouterModel != "gpt-router-test" || runtime.BaseURL != "https://openai.example.test" || runtime.APIKey != "openai-key" {
 		t.Fatalf("unexpected openai runtime: %#v", runtime)
 	}
 }
@@ -135,6 +139,7 @@ func clearRuntimeEnv(t *testing.T) {
 	for _, key := range []string{
 		"MYCODE_PROVIDER",
 		"MYCODE_MODEL",
+		"MYCODE_ROUTER_MODEL",
 		"MYCODE_MAX_OUTPUT_TOKENS",
 		"OPENAI_AUTH_TOKEN",
 		"OPENAI_API_KEY",

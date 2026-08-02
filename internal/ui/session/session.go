@@ -8,26 +8,27 @@ import (
 	"os"
 	"strings"
 
-	"mycode/internal/agent"
-	"mycode/internal/ui/commands"
 	"mycode/internal/config"
 	"mycode/internal/core/message"
 	"mycode/internal/core/permissions"
 	"mycode/internal/tools"
+	"mycode/internal/ui/commands"
+	"mycode/internal/workflow"
 )
 
 type Args struct {
-	CWD        string
-	Tools      *tools.Registry
-	Model      message.Model
-	Runtime    *config.Runtime
-	Messages   []message.Message
-	Permission tools.PermissionManager
-	History    History
-	Store      Store
-	SessionID  string
-	In         io.Reader
-	Out        io.Writer
+	CWD         string
+	Tools       *tools.Registry
+	Model       message.Model
+	Runtime     *config.Runtime
+	Messages    []message.Message
+	Permission  tools.PermissionManager
+	History     History
+	Store       Store
+	SessionID   string
+	Coordinator *workflow.Coordinator
+	In          io.Reader
+	Out         io.Writer
 }
 
 type Session struct {
@@ -40,6 +41,18 @@ func New(args Args) *Session {
 	}
 	if args.Out == nil {
 		args.Out = os.Stdout
+	}
+	if args.Coordinator == nil {
+		args.Coordinator = workflow.NewCoordinator(
+			workflow.NewRouter(nil),
+			workflow.AssistantHandler{
+				Model:      args.Model,
+				Tools:      args.Tools,
+				CWD:        args.CWD,
+				Permission: args.Permission,
+			},
+			workflow.UnavailableProcessingHandler{},
+		)
 	}
 	return &Session{args: args}
 }
@@ -157,6 +170,9 @@ func (s *Session) RunOnce(ctx context.Context, input string) error {
 		}
 		fmt.Fprintln(s.args.Out, "provider: "+s.args.Runtime.Provider)
 		fmt.Fprintln(s.args.Out, "model: "+s.args.Runtime.Model)
+		if s.args.Runtime.RouterModel != "" {
+			fmt.Fprintln(s.args.Out, "router model: "+s.args.Runtime.RouterModel)
+		}
 		fmt.Fprintln(s.args.Out, "baseUrl: "+s.args.Runtime.BaseURL)
 		auth := "API_KEY"
 		if s.args.Runtime.AuthToken != "" {
@@ -231,14 +247,7 @@ func (s *Session) RunOnce(ctx context.Context, input string) error {
 		return nil
 	}
 
-	messages := append(s.args.Messages, message.UserMessage(input))
-	// 让agent来处理用户的输入
-	next, err := agent.RunTurn(ctx, agent.Args{
-		Model:      s.args.Model,
-		Tools:      s.args.Tools,
-		Messages:   messages,
-		CWD:        s.args.CWD,
-		Permission: s.args.Permission,
+	result, err := s.executeWorkflow(ctx, input, workflow.Events{
 		OnProgressMessage: func(content string) {
 			fmt.Fprintln(s.args.Out, "progress: "+content)
 		},
@@ -247,6 +256,10 @@ func (s *Session) RunOnce(ctx context.Context, input string) error {
 		},
 	})
 	if err != nil {
+		messages := result.Messages
+		if len(messages) == 0 {
+			messages = append(s.args.Messages, message.UserMessage(input))
+		}
 		content := "请求失败: " + err.Error()
 		s.args.Messages = append(messages, message.AssistantMessage(content))
 		if persistErr := s.persistMessages(); persistErr != nil {
@@ -255,17 +268,24 @@ func (s *Session) RunOnce(ctx context.Context, input string) error {
 		fmt.Fprintln(s.args.Out, content)
 		return nil
 	}
-	s.args.Messages = next
+	s.args.Messages = result.Messages
 	if err := s.persistMessages(); err != nil {
 		return err
 	}
-	for i := len(next) - 1; i >= 0; i-- {
-		if next[i].Role == message.RoleAssistant {
-			fmt.Fprintln(s.args.Out, next[i].Content)
+	for i := len(result.Messages) - 1; i >= 0; i-- {
+		if result.Messages[i].Role == message.RoleAssistant {
+			fmt.Fprintln(s.args.Out, result.Messages[i].Content)
 			break
 		}
 	}
 	return nil
+}
+
+func (s *Session) executeWorkflow(ctx context.Context, input string, events workflow.Events) (workflow.Result, error) {
+	return s.args.Coordinator.Handle(ctx, workflow.Request{
+		Input:    input,
+		Messages: s.args.Messages,
+	}, events)
 }
 
 func (s *Session) persistMessages() error {
