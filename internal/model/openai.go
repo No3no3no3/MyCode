@@ -87,6 +87,105 @@ func (o *OpenAI) Next(ctx context.Context, messages []message.Message) (message.
 	return message.AssistantStep(content, kind, diagnostics), nil
 }
 
+func (o *OpenAI) GenerateStructured(ctx context.Context, request message.StructuredRequest) (message.StructuredResponse, error) {
+	if err := request.Validate(); err != nil {
+		return message.StructuredResponse{}, err
+	}
+	runtime, err := o.runtime(ctx)
+	if err != nil {
+		return message.StructuredResponse{}, err
+	}
+	format := map[string]any{
+		"name":   request.Schema.Name,
+		"schema": request.Schema.Schema,
+		"strict": true,
+	}
+	if strings.TrimSpace(request.Schema.Description) != "" {
+		format["description"] = request.Schema.Description
+	}
+	payload := map[string]any{
+		"model":    runtime.Model,
+		"messages": toOpenAIMessages(request.Messages),
+		"response_format": map[string]any{
+			"type":        "json_schema",
+			"json_schema": format,
+		},
+	}
+	if runtime.MaxOutputTokens > 0 {
+		payload["max_tokens"] = runtime.MaxOutputTokens
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return message.StructuredResponse{}, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(runtime.BaseURL, "/")+"/v1/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return message.StructuredResponse{}, err
+	}
+	req.Header.Set("content-type", "application/json")
+	if runtime.AuthToken != "" {
+		req.Header.Set("Authorization", "Bearer "+runtime.AuthToken)
+	} else if runtime.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+runtime.APIKey)
+	}
+
+	res, err := o.client.Do(req)
+	if err != nil {
+		return message.StructuredResponse{}, err
+	}
+	defer res.Body.Close()
+
+	var data openAIResponse
+	if err := json.NewDecoder(res.Body).Decode(&data); err != nil {
+		return message.StructuredResponse{}, err
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		if data.Error.Message != "" {
+			return message.StructuredResponse{}, fmt.Errorf("%s", data.Error.Message)
+		}
+		return message.StructuredResponse{}, fmt.Errorf("Model request failed: %d", res.StatusCode)
+	}
+	if len(data.Choices) == 0 {
+		return message.StructuredResponse{}, fmt.Errorf("OpenAI structured output returned no choices")
+	}
+
+	choice := data.Choices[0]
+	diagnostics := message.StructuredDiagnostics{StopReason: choice.FinishReason}
+	if refusal := strings.TrimSpace(choice.Message.Refusal); refusal != "" {
+		return message.StructuredResponse{
+			Status:      message.StructuredOutputRefused,
+			Refusal:     refusal,
+			Diagnostics: diagnostics,
+		}, nil
+	}
+	switch choice.FinishReason {
+	case "length":
+		return message.StructuredResponse{
+			Status:      message.StructuredOutputTruncated,
+			Diagnostics: diagnostics,
+		}, nil
+	case "content_filter":
+		return message.StructuredResponse{Diagnostics: diagnostics}, fmt.Errorf("OpenAI structured output was blocked by the content filter")
+	case "stop":
+	default:
+		return message.StructuredResponse{Diagnostics: diagnostics}, fmt.Errorf("OpenAI structured output stopped with unexpected reason %q", choice.FinishReason)
+	}
+
+	content := strings.TrimSpace(choice.Message.Content)
+	if content == "" {
+		return message.StructuredResponse{Diagnostics: diagnostics}, fmt.Errorf("OpenAI structured output returned empty content")
+	}
+	if !json.Valid([]byte(content)) {
+		return message.StructuredResponse{Diagnostics: diagnostics}, fmt.Errorf("OpenAI structured output returned invalid JSON")
+	}
+	return message.StructuredResponse{
+		Status:      message.StructuredOutputCompleted,
+		JSON:        json.RawMessage(content),
+		Diagnostics: diagnostics,
+	}, nil
+}
+
 type openAIResponse struct {
 	Error struct {
 		Message string `json:"message"`
@@ -96,6 +195,7 @@ type openAIResponse struct {
 		Message      struct {
 			Role      string `json:"role"`
 			Content   string `json:"content"`
+			Refusal   string `json:"refusal"`
 			ToolCalls []struct {
 				ID       string `json:"id"`
 				Type     string `json:"type"`
@@ -109,6 +209,32 @@ type openAIResponse struct {
 }
 
 func toOpenAIPayload(runtime config.Runtime, registry *tools.Registry, messages []message.Message) map[string]any {
+	apiMessages := toOpenAIMessages(messages)
+	toolSchemas := []map[string]any{}
+	for _, definition := range registry.List() {
+		toolSchemas = append(toolSchemas, map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        definition.Name,
+				"description": definition.Description,
+				"parameters":  definition.InputSchema,
+			},
+		})
+	}
+	payload := map[string]any{
+		"model":    runtime.Model,
+		"messages": apiMessages,
+	}
+	if len(toolSchemas) > 0 {
+		payload["tools"] = toolSchemas
+	}
+	if runtime.MaxOutputTokens > 0 {
+		payload["max_tokens"] = runtime.MaxOutputTokens
+	}
+	return payload
+}
+
+func toOpenAIMessages(messages []message.Message) []map[string]any {
 	apiMessages := []map[string]any{}
 	for _, msg := range messages {
 		switch msg.Role {
@@ -139,28 +265,7 @@ func toOpenAIPayload(runtime config.Runtime, registry *tools.Registry, messages 
 			apiMessages = append(apiMessages, map[string]any{"role": "tool", "tool_call_id": msg.ToolUseID, "content": msg.Content})
 		}
 	}
-	toolSchemas := []map[string]any{}
-	for _, definition := range registry.List() {
-		toolSchemas = append(toolSchemas, map[string]any{
-			"type": "function",
-			"function": map[string]any{
-				"name":        definition.Name,
-				"description": definition.Description,
-				"parameters":  definition.InputSchema,
-			},
-		})
-	}
-	payload := map[string]any{
-		"model":    runtime.Model,
-		"messages": apiMessages,
-	}
-	if len(toolSchemas) > 0 {
-		payload["tools"] = toolSchemas
-	}
-	if runtime.MaxOutputTokens > 0 {
-		payload["max_tokens"] = runtime.MaxOutputTokens
-	}
-	return payload
+	return apiMessages
 }
 
 func mustJSONString(value any) string {
@@ -170,3 +275,5 @@ func mustJSONString(value any) string {
 	}
 	return string(bytes)
 }
+
+var _ message.StructuredGenerator = (*OpenAI)(nil)

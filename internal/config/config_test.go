@@ -76,6 +76,28 @@ func TestLoadRuntimeSupportsOpenAIProvider(t *testing.T) {
 	}
 }
 
+func TestLoadRuntimeSupportsOpenAICompatibleProvider(t *testing.T) {
+	home := t.TempDir()
+	cwd := t.TempDir()
+	clearRuntimeEnv(t)
+	t.Setenv("HOME", home)
+	t.Setenv("MYCODE_PROVIDER", " OpenAI-Compatible ")
+	t.Setenv("OPENAI_MODEL", "compatible-model")
+	t.Setenv("OPENAI_BASE_URL", "https://compatible.example.test")
+	t.Setenv("OPENAI_API_KEY", "compatible-key")
+
+	runtime, err := LoadRuntime(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.Provider != "openai-compatible" ||
+		runtime.Model != "compatible-model" ||
+		runtime.BaseURL != "https://compatible.example.test" ||
+		runtime.APIKey != "compatible-key" {
+		t.Fatalf("unexpected openai-compatible runtime: %#v", runtime)
+	}
+}
+
 func TestLoadRuntimeInfersOpenAIProviderFromEnvSettings(t *testing.T) {
 	home := t.TempDir()
 	cwd := t.TempDir()

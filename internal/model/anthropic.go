@@ -15,6 +15,8 @@ import (
 
 type RuntimeProvider func(context.Context) (config.Runtime, error)
 
+const defaultAnthropicMaxOutputTokens = 4096
+
 type Anthropic struct {
 	runtime RuntimeProvider
 	tools   *tools.Registry
@@ -54,19 +56,13 @@ func (a *Anthropic) Next(ctx context.Context, messages []message.Message) (messa
 	}
 	defer res.Body.Close()
 
-	var data struct {
-		Error *struct {
-			Message string `json:"message"`
-		} `json:"error"`
-		StopReason string         `json:"stop_reason"`
-		Content    []contentBlock `json:"content"`
-	}
+	var data anthropicResponse
 	if err := json.NewDecoder(res.Body).Decode(&data); err != nil {
 		return message.Step{}, err
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		if data.Error != nil && data.Error.Message != "" {
-			return message.Step{}, fmt.Errorf(data.Error.Message)
+			return message.Step{}, fmt.Errorf("%s", data.Error.Message)
 		}
 		return message.Step{}, fmt.Errorf("Model request failed: %d", res.StatusCode)
 	}
@@ -103,6 +99,125 @@ func (a *Anthropic) Next(ctx context.Context, messages []message.Message) (messa
 	return message.AssistantStep(content, kind, diagnostics), nil
 }
 
+func (a *Anthropic) GenerateStructured(ctx context.Context, request message.StructuredRequest) (message.StructuredResponse, error) {
+	if err := request.Validate(); err != nil {
+		return message.StructuredResponse{}, err
+	}
+	runtime, err := a.runtime(ctx)
+	if err != nil {
+		return message.StructuredResponse{}, err
+	}
+	systemParts, apiMessages := toAnthropicMessages(request.Messages)
+	payload := map[string]any{
+		"model":      runtime.Model,
+		"system":     strings.Join(systemParts, "\n\n"),
+		"messages":   apiMessages,
+		"max_tokens": anthropicMaxOutputTokens(runtime),
+		"output_config": map[string]any{
+			"format": map[string]any{
+				"type":   "json_schema",
+				"schema": request.Schema.Schema,
+			},
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return message.StructuredResponse{}, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(runtime.BaseURL, "/")+"/v1/messages", bytes.NewReader(body))
+	if err != nil {
+		return message.StructuredResponse{}, err
+	}
+	req.Header.Set("content-type", "application/json")
+	req.Header.Set("anthropic-version", "2023-06-01")
+	if runtime.AuthToken != "" {
+		req.Header.Set("Authorization", "Bearer "+runtime.AuthToken)
+	} else if runtime.APIKey != "" {
+		req.Header.Set("x-api-key", runtime.APIKey)
+	}
+
+	res, err := a.client.Do(req)
+	if err != nil {
+		return message.StructuredResponse{}, err
+	}
+	defer res.Body.Close()
+
+	var data anthropicResponse
+	if err := json.NewDecoder(res.Body).Decode(&data); err != nil {
+		return message.StructuredResponse{}, err
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		if data.Error != nil && data.Error.Message != "" {
+			return message.StructuredResponse{}, fmt.Errorf("%s", data.Error.Message)
+		}
+		return message.StructuredResponse{}, fmt.Errorf("Model request failed: %d", res.StatusCode)
+	}
+
+	diagnostics := message.StructuredDiagnostics{StopReason: data.StopReason}
+	textParts := make([]string, 0, len(data.Content))
+	for _, block := range data.Content {
+		if block.Type == "text" {
+			textParts = append(textParts, block.Text)
+		}
+	}
+	content := strings.TrimSpace(strings.Join(textParts, "\n"))
+	if data.StopReason == "refusal" {
+		refusal := ""
+		if data.StopDetails != nil {
+			refusal = strings.TrimSpace(data.StopDetails.Explanation)
+		}
+		if refusal == "" {
+			refusal = content
+		}
+		if refusal == "" {
+			refusal = "model refused the request"
+		}
+		return message.StructuredResponse{
+			Status:      message.StructuredOutputRefused,
+			Refusal:     refusal,
+			Diagnostics: diagnostics,
+		}, nil
+	}
+	switch data.StopReason {
+	case "max_tokens", "model_context_window_exceeded":
+		return message.StructuredResponse{
+			Status:      message.StructuredOutputTruncated,
+			Diagnostics: diagnostics,
+		}, nil
+	case "end_turn":
+	default:
+		return message.StructuredResponse{Diagnostics: diagnostics}, fmt.Errorf("Anthropic structured output stopped with unexpected reason %q", data.StopReason)
+	}
+
+	if content == "" {
+		return message.StructuredResponse{Diagnostics: diagnostics}, fmt.Errorf("Anthropic structured output returned empty content")
+	}
+	if !json.Valid([]byte(content)) {
+		return message.StructuredResponse{Diagnostics: diagnostics}, fmt.Errorf("Anthropic structured output returned invalid JSON")
+	}
+	return message.StructuredResponse{
+		Status:      message.StructuredOutputCompleted,
+		JSON:        json.RawMessage(content),
+		Diagnostics: diagnostics,
+	}, nil
+}
+
+type anthropicResponse struct {
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+	StopReason  string                `json:"stop_reason"`
+	StopDetails *anthropicStopDetails `json:"stop_details"`
+	Content     []contentBlock        `json:"content"`
+}
+
+type anthropicStopDetails struct {
+	Type        string `json:"type"`
+	Category    string `json:"category"`
+	Explanation string `json:"explanation"`
+}
+
 type contentBlock struct {
 	Type  string `json:"type"`
 	Text  string `json:"text,omitempty"`
@@ -136,6 +251,33 @@ func ParseAssistantText(content string) (string, message.ContentKind) {
 }
 
 func toAnthropicPayload(runtime config.Runtime, registry *tools.Registry, messages []message.Message) map[string]any {
+	systemParts, apiMessages := toAnthropicMessages(messages)
+	toolSchemas := []map[string]any{}
+	for _, definition := range registry.List() {
+		toolSchemas = append(toolSchemas, map[string]any{
+			"name":         definition.Name,
+			"description":  definition.Description,
+			"input_schema": definition.InputSchema,
+		})
+	}
+	payload := map[string]any{
+		"model":      runtime.Model,
+		"system":     strings.Join(systemParts, "\n\n"),
+		"messages":   apiMessages,
+		"tools":      toolSchemas,
+		"max_tokens": anthropicMaxOutputTokens(runtime),
+	}
+	return payload
+}
+
+func anthropicMaxOutputTokens(runtime config.Runtime) int {
+	if runtime.MaxOutputTokens > 0 {
+		return runtime.MaxOutputTokens
+	}
+	return defaultAnthropicMaxOutputTokens
+}
+
+func toAnthropicMessages(messages []message.Message) ([]string, []map[string]any) {
 	systemParts := []string{}
 	apiMessages := []map[string]any{}
 	for _, msg := range messages {
@@ -156,24 +298,7 @@ func toAnthropicPayload(runtime config.Runtime, registry *tools.Registry, messag
 			apiMessages = appendAnthropicBlock(apiMessages, "user", map[string]any{"type": "tool_result", "tool_use_id": msg.ToolUseID, "content": msg.Content, "is_error": msg.IsError})
 		}
 	}
-	toolSchemas := []map[string]any{}
-	for _, definition := range registry.List() {
-		toolSchemas = append(toolSchemas, map[string]any{
-			"name":         definition.Name,
-			"description":  definition.Description,
-			"input_schema": definition.InputSchema,
-		})
-	}
-	payload := map[string]any{
-		"model":    runtime.Model,
-		"system":   strings.Join(systemParts, "\n\n"),
-		"messages": apiMessages,
-		"tools":    toolSchemas,
-	}
-	if runtime.MaxOutputTokens > 0 {
-		payload["max_tokens"] = runtime.MaxOutputTokens
-	}
-	return payload
+	return systemParts, apiMessages
 }
 
 func appendAnthropicBlock(messages []map[string]any, role string, block map[string]any) []map[string]any {
@@ -184,3 +309,5 @@ func appendAnthropicBlock(messages []map[string]any, role string, block map[stri
 	}
 	return append(messages, map[string]any{"role": role, "content": []map[string]any{block}})
 }
+
+var _ message.StructuredGenerator = (*Anthropic)(nil)

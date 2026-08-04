@@ -30,6 +30,9 @@ func TestNewFromRuntimeSelectsProvider(t *testing.T) {
 	if _, ok := anthropic.(*Anthropic); !ok {
 		t.Fatalf("expected Anthropic adapter, got %T", anthropic)
 	}
+	if _, ok := any(anthropic).(message.StructuredGenerator); !ok {
+		t.Fatalf("expected Anthropic adapter to support structured output, got %T", anthropic)
+	}
 
 	openai, err := NewFromRuntime(config.Runtime{Provider: "openai", Model: "gpt", BaseURL: "https://example.test", APIKey: "key"}, registry)
 	if err != nil {
@@ -37,6 +40,9 @@ func TestNewFromRuntimeSelectsProvider(t *testing.T) {
 	}
 	if _, ok := openai.(*OpenAI); !ok {
 		t.Fatalf("expected OpenAI adapter, got %T", openai)
+	}
+	if _, ok := any(openai).(message.StructuredGenerator); !ok {
+		t.Fatalf("expected OpenAI adapter to support structured output, got %T", openai)
 	}
 
 	if _, err := NewFromRuntime(config.Runtime{Provider: "unknown", Model: "x"}, registry); err == nil || !strings.Contains(err.Error(), "unsupported model provider") {
@@ -122,6 +128,9 @@ func TestAnthropicAdapterParsesToolUse(t *testing.T) {
 		if body["model"] != "claude-test" {
 			t.Fatalf("unexpected body: %#v", body)
 		}
+		if body["max_tokens"] != float64(defaultAnthropicMaxOutputTokens) {
+			t.Fatalf("expected default max_tokens, got %#v", body["max_tokens"])
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"stop_reason": "tool_use",
 			"content": []map[string]any{
@@ -142,6 +151,17 @@ func TestAnthropicAdapterParsesToolUse(t *testing.T) {
 	}
 	if step.Type != message.StepToolCalls || len(step.Calls) != 1 || step.ContentKind != message.ContentProgress {
 		t.Fatalf("unexpected step: %#v", step)
+	}
+}
+
+func TestAnthropicConfiguredMaxOutputTokensOverridesDefault(t *testing.T) {
+	payload := toAnthropicPayload(
+		config.Runtime{Model: "claude-test", MaxOutputTokens: 1234},
+		tools.NewRegistry(nil, tools.Metadata{}),
+		[]message.Message{message.UserMessage("hello")},
+	)
+	if payload["max_tokens"] != 1234 {
+		t.Fatalf("expected configured max_tokens, got %#v", payload["max_tokens"])
 	}
 }
 

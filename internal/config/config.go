@@ -98,7 +98,12 @@ func LoadRuntime(cwd string) (Runtime, error) {
 		}
 	}
 
-	provider := firstNonEmpty(env["MYCODE_PROVIDER"], settings.Provider, inferProviderFromEnv(env), "anthropic")
+	provider := strings.ToLower(strings.TrimSpace(firstNonEmpty(
+		env["MYCODE_PROVIDER"],
+		settings.Provider,
+		inferProviderFromEnv(env),
+		"anthropic",
+	)))
 	model := firstNonEmpty(env["MYCODE_MODEL"], settings.Model, providerModelEnv(provider, env))
 	routerModel := firstNonEmpty(env["MYCODE_ROUTER_MODEL"], settings.RouterModel, model)
 	baseURL := firstNonEmpty(providerBaseURLEnv(provider, env), defaultBaseURL(provider))
@@ -297,7 +302,7 @@ func mergeSettings(base, override Settings) Settings {
 
 func providerModelEnv(provider string, env map[string]string) string {
 	switch provider {
-	case "openai":
+	case "openai", "openai-compatible":
 		return env["OPENAI_MODEL"]
 	default:
 		return env["ANTHROPIC_MODEL"]
@@ -306,7 +311,7 @@ func providerModelEnv(provider string, env map[string]string) string {
 
 func providerBaseURLEnv(provider string, env map[string]string) string {
 	switch provider {
-	case "openai":
+	case "openai", "openai-compatible":
 		return env["OPENAI_BASE_URL"]
 	default:
 		return env["ANTHROPIC_BASE_URL"]
@@ -315,7 +320,7 @@ func providerBaseURLEnv(provider string, env map[string]string) string {
 
 func providerAuthTokenEnv(provider string, env map[string]string) string {
 	switch provider {
-	case "openai":
+	case "openai", "openai-compatible":
 		return env["OPENAI_AUTH_TOKEN"]
 	default:
 		return env["ANTHROPIC_AUTH_TOKEN"]
@@ -324,7 +329,7 @@ func providerAuthTokenEnv(provider string, env map[string]string) string {
 
 func providerAPIKeyEnv(provider string, env map[string]string) string {
 	switch provider {
-	case "openai":
+	case "openai", "openai-compatible":
 		return env["OPENAI_API_KEY"]
 	default:
 		return env["ANTHROPIC_API_KEY"]
@@ -333,7 +338,7 @@ func providerAPIKeyEnv(provider string, env map[string]string) string {
 
 func defaultBaseURL(provider string) string {
 	switch provider {
-	case "openai":
+	case "openai", "openai-compatible":
 		return "https://api.openai.com"
 	default:
 		return "https://api.anthropic.com"

@@ -10,7 +10,12 @@ import (
 	"mycode/internal/tools"
 )
 
-func NewFromRuntime(runtime config.Runtime, registry *tools.Registry) (message.Model, error) {
+type RuntimeModel interface {
+	message.Model
+	message.StructuredGenerator
+}
+
+func NewFromRuntime(runtime config.Runtime, registry *tools.Registry) (RuntimeModel, error) {
 	provider := strings.ToLower(strings.TrimSpace(runtime.Provider))
 	if provider == "" {
 		provider = "anthropic"
