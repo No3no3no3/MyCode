@@ -116,6 +116,141 @@ func (r SourceMessageRef) Key() string {
 	return string(r.Source) + ":" + r.MessageID
 }
 
+type DestinationType string
+
+const (
+	DestinationTopic   DestinationType = "topic"
+	DestinationProject DestinationType = "project"
+	DestinationInbox   DestinationType = "inbox"
+)
+
+// 知识容器
+type Destination struct {
+	Type DestinationType `json:"type"`
+	Name string          `json:"name"`
+}
+
+func (d Destination) Validate() error {
+	switch d.Type {
+	case DestinationTopic, DestinationProject, DestinationInbox:
+	default:
+		return fmt.Errorf("unsupported destination type %q", d.Type)
+	}
+	if strings.TrimSpace(d.Name) == "" {
+		return fmt.Errorf("destination name is required")
+	}
+	return nil
+}
+
+type DecisionStatus string
+
+const (
+	DecisionActive     DecisionStatus = "active"
+	DecisionSuperseded DecisionStatus = "superseded"
+	DecisionRejected   DecisionStatus = "rejected"
+	DecisionRevoked    DecisionStatus = "revoked"
+)
+
+type Decision struct {
+	Content string         `json:"content"`
+	Reason  string         `json:"reason,omitempty"`
+	Status  DecisionStatus `json:"status"`
+}
+
+func (d Decision) Validate() error {
+	if strings.TrimSpace(d.Content) == "" {
+		return fmt.Errorf("decision content is required")
+	}
+	if d.Reason != "" && strings.TrimSpace(d.Reason) == "" {
+		return fmt.Errorf("decision reason must not be blank")
+	}
+	switch d.Status {
+	case DecisionActive, DecisionSuperseded, DecisionRejected, DecisionRevoked:
+	default:
+		return fmt.Errorf("unsupported decision status %q", d.Status)
+	}
+	return nil
+}
+
+type TaskStatus string
+
+const (
+	TaskTodo       TaskStatus = "todo"
+	TaskInProgress TaskStatus = "in_progress"
+	TaskCompleted  TaskStatus = "completed"
+	TaskCancelled  TaskStatus = "cancelled"
+)
+
+type Task struct {
+	Content string     `json:"content"`
+	Status  TaskStatus `json:"status"`
+}
+
+func (t Task) Validate() error {
+	if strings.TrimSpace(t.Content) == "" {
+		return fmt.Errorf("task content is required")
+	}
+	switch t.Status {
+	case TaskTodo, TaskInProgress, TaskCompleted, TaskCancelled:
+	default:
+		return fmt.Errorf("unsupported task status %q", t.Status)
+	}
+	return nil
+}
+
+type StructuredConversationRecord struct {
+	Title       string      `json:"title"`
+	Summary     string      `json:"summary"`
+	Destination Destination `json:"destination"`
+
+	Knowledge []string   `json:"knowledge"`
+	Decisions []Decision `json:"decisions"`
+	Tasks     []Task     `json:"tasks"`
+	Progress  []string   `json:"progress"`
+	Questions []string   `json:"questions"`
+}
+
+func (r StructuredConversationRecord) Validate() error {
+	if strings.TrimSpace(r.Title) == "" {
+		return fmt.Errorf("record title is required")
+	}
+	if strings.TrimSpace(r.Summary) == "" {
+		return fmt.Errorf("record summary is required")
+	}
+	if err := r.Destination.Validate(); err != nil {
+		return err
+	}
+	groups := []struct {
+		name  string
+		items []string
+	}{
+		{"knowledge", r.Knowledge},
+		{"progress", r.Progress},
+		{"questions", r.Questions},
+	}
+	total := len(r.Decisions) + len(r.Tasks)
+	for _, group := range groups {
+		if err := validateItems(group.name, group.items); err != nil {
+			return err
+		}
+		total += len(group.items)
+	}
+	for index, decision := range r.Decisions {
+		if err := decision.Validate(); err != nil {
+			return fmt.Errorf("decisions[%d]: %w", index, err)
+		}
+	}
+	for index, task := range r.Tasks {
+		if err := task.Validate(); err != nil {
+			return fmt.Errorf("tasks[%d]: %w", index, err)
+		}
+	}
+	if total == 0 {
+		return fmt.Errorf("record must contain at least one extracted item")
+	}
+	return nil
+}
+
 func validateConversationSource(source ConversationSource) error {
 	switch source {
 	case SourceCodex, SourceChatGPT, SourceClaudeCode:
@@ -131,6 +266,15 @@ func validateProviderID(name, value string) error {
 	}
 	if strings.ContainsAny(value, "\r\n") {
 		return fmt.Errorf("%s must be a single line", name)
+	}
+	return nil
+}
+
+func validateItems(name string, items []string) error {
+	for index, item := range items {
+		if strings.TrimSpace(item) == "" {
+			return fmt.Errorf("%s[%d] must not be empty", name, index)
+		}
 	}
 	return nil
 }
