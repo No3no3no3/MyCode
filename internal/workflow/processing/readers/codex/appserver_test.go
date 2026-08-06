@@ -1,0 +1,142 @@
+package codex
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"reflect"
+	"testing"
+)
+
+func TestAppServerClientInitializesAndUsesV2ThreadMethods(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAppServerHelperProcess$")
+	cmd.Env = append(os.Environ(), "MYCODE_CODEX_HELPER=1")
+	client, err := startAppServerClient(context.Background(), cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := client.Close(); err != nil {
+			t.Errorf("close app-server client: %v", err)
+		}
+	}()
+
+	page, err := client.ListThreads(context.Background(), ListThreadsRequest{
+		Archived:   true,
+		Cursor:     "next-page",
+		Limit:      25,
+		ProjectDir: "/workspace/mycode",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.NextCursor != "last-page" || len(page.Threads) != 1 || page.Threads[0].ID != "thread-1" {
+		t.Fatalf("unexpected page: %#v", page)
+	}
+
+	thread, err := client.ReadThread(context.Background(), "thread-1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantItems := []ThreadItem{
+		{ID: "item-user-1", Type: "userMessage", Content: []UserInput{{Type: "text", Text: "question"}}},
+		{ID: "item-assistant-1", Type: "agentMessage", Text: "answer", Phase: "final_answer"},
+	}
+	if len(thread.Turns) != 1 || !reflect.DeepEqual(thread.Turns[0].Items, wantItems) {
+		t.Fatalf("unexpected decoded thread: %#v", thread)
+	}
+}
+
+func TestAppServerHelperProcess(t *testing.T) {
+	if os.Getenv("MYCODE_CODEX_HELPER") != "1" {
+		return
+	}
+	decoder := json.NewDecoder(bufio.NewReader(os.Stdin))
+	encoder := json.NewEncoder(os.Stdout)
+
+	initialize := decodeHelperRequest(t, decoder)
+	if initialize.JSONRPC != "" || initialize.Method != "initialize" || initialize.ID == nil {
+		t.Fatalf("unexpected initialize request: %#v", initialize)
+	}
+	writeHelperResponse(t, encoder, initialize.ID, map[string]any{
+		"codexHome":      "/tmp/codex",
+		"platformFamily": "unix",
+		"platformOs":     "linux",
+		"userAgent":      "test",
+	})
+
+	initialized := decodeHelperRequest(t, decoder)
+	if initialized.JSONRPC != "" || initialized.Method != "initialized" || initialized.ID != nil {
+		t.Fatalf("unexpected initialized notification: %#v", initialized)
+	}
+
+	list := decodeHelperRequest(t, decoder)
+	if list.JSONRPC != "" || list.Method != "thread/list" {
+		t.Fatalf("unexpected list method: %q", list.Method)
+	}
+	assertHelperParam(t, list.Params, "archived", true)
+	assertHelperParam(t, list.Params, "cursor", "next-page")
+	assertHelperParam(t, list.Params, "limit", float64(25))
+	assertHelperParam(t, list.Params, "cwd", "/workspace/mycode")
+	assertHelperParam(t, list.Params, "sortKey", "updated_at")
+	assertHelperParam(t, list.Params, "sortDirection", "desc")
+	writeHelperResponse(t, encoder, list.ID, map[string]any{
+		"data": []any{map[string]any{
+			"id": "thread-1", "name": "Task", "preview": "Preview", "cwd": "/workspace/mycode",
+			"createdAt": 100, "updatedAt": 200, "turns": []any{},
+		}},
+		"nextCursor": "last-page",
+	})
+
+	read := decodeHelperRequest(t, decoder)
+	if read.JSONRPC != "" || read.Method != "thread/read" {
+		t.Fatalf("unexpected read method: %q", read.Method)
+	}
+	assertHelperParam(t, read.Params, "threadId", "thread-1")
+	assertHelperParam(t, read.Params, "includeTurns", true)
+	writeHelperResponse(t, encoder, read.ID, map[string]any{
+		"thread": map[string]any{
+			"id": "thread-1", "name": "Task", "preview": "Preview", "cwd": "/workspace/mycode",
+			"createdAt": 100, "updatedAt": 200,
+			"turns": []any{map[string]any{
+				"status": "completed", "startedAt": 150, "completedAt": 190,
+				"items": []any{
+					map[string]any{"id": "item-user-1", "type": "userMessage", "content": []any{map[string]any{"type": "text", "text": "question"}}},
+					map[string]any{"id": "item-assistant-1", "type": "agentMessage", "text": "answer", "phase": "final_answer"},
+				},
+			}},
+		},
+	})
+}
+
+type helperRequest struct {
+	JSONRPC string         `json:"jsonrpc"`
+	ID      any            `json:"id"`
+	Method  string         `json:"method"`
+	Params  map[string]any `json:"params"`
+}
+
+func decodeHelperRequest(t *testing.T, decoder *json.Decoder) helperRequest {
+	t.Helper()
+	var request helperRequest
+	if err := decoder.Decode(&request); err != nil {
+		t.Fatalf("decode request: %v", err)
+	}
+	return request
+}
+
+func writeHelperResponse(t *testing.T, encoder *json.Encoder, id any, result any) {
+	t.Helper()
+	if err := encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result}); err != nil {
+		t.Fatalf("write response: %v", err)
+	}
+}
+
+func assertHelperParam(t *testing.T, params map[string]any, key string, want any) {
+	t.Helper()
+	if got := params[key]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("param %q = %#v, want %#v", key, got, want)
+	}
+}
