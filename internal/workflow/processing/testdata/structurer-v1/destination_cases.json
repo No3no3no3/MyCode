@@ -26,7 +26,7 @@
       ]
     },
     "expect": {
-      "outcome": "record",
+      "outcome": "fragments",
       "destination": {
         "type_one_of": ["project"]
       }
@@ -59,7 +59,7 @@
       ]
     },
     "expect": {
-      "outcome": "record",
+      "outcome": "fragments",
       "destination": {
         "type_one_of": ["topic"]
       }
@@ -92,9 +92,9 @@
       ]
     },
     "expect": {
-      "outcome": "record",
+      "outcome": "fragments",
       "destination": {
-        "type_one_of": ["inbox"]
+        "type_one_of": ["project"]
       }
     }
   },
@@ -129,7 +129,7 @@
       ]
     },
     "expect": {
-      "outcome": "record",
+      "outcome": "fragments",
       "destination": {
         "type_one_of": ["project"]
       }
@@ -154,7 +154,7 @@
       ]
     },
     "expect": {
-      "outcome": "record",
+      "outcome": "fragments",
       "destination": {
         "type_one_of": ["topic"]
       }
@@ -187,9 +187,9 @@
       ]
     },
     "expect": {
-      "outcome": "record",
+      "outcome": "fragments",
       "destination": {
-        "type_one_of": ["inbox"]
+        "type_one_of": ["project"]
       }
     }
   }

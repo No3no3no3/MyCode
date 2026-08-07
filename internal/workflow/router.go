@@ -28,7 +28,7 @@ const (
 
 type Request struct {
 	Input    string
-	Messages []message.Message
+	Messages []message.Message // 解决的是 MyCode 当前交互的上下文连续性
 }
 
 type RouteDecision struct {
@@ -66,7 +66,7 @@ func (r *HybridRouter) Route(ctx context.Context, request Request) (RouteDecisio
 
 	timeout := r.Timeout
 	if timeout <= 0 {
-		timeout = 3 * time.Second
+		timeout = 5 * time.Second
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
