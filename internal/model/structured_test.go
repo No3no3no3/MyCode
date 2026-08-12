@@ -28,6 +28,9 @@ func TestOpenAIStructuredOutputMapsJSONSchemaRequest(t *testing.T) {
 		if body["model"] != "gpt-test" || body["max_tokens"] != float64(512) {
 			t.Fatalf("unexpected base payload: %#v", body)
 		}
+		if body["stream"] != true || r.Header.Get("Accept") != "text/event-stream" {
+			t.Fatalf("structured request must request an SSE response: body=%#v headers=%#v", body, r.Header)
+		}
 		if _, exists := body["tools"]; exists {
 			t.Fatalf("structured request must not advertise agent tools: %#v", body["tools"])
 		}
@@ -62,6 +65,86 @@ func TestOpenAIStructuredOutputMapsJSONSchemaRequest(t *testing.T) {
 	}
 	if response.Status != message.StructuredOutputCompleted || string(response.JSON) != `{"summary":"done"}` || response.Diagnostics.StopReason != "stop" {
 		t.Fatalf("unexpected structured response: %#v", response)
+	}
+}
+
+func TestOpenAIStructuredOutputAssemblesEventStream(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("content-type", "text/event-stream")
+		body := strings.Join([]string{
+			`data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}`,
+			`data: {"choices":[{"delta":{"content":"{\"summary\":\""},"finish_reason":null}]}`,
+			`data: {"choices":[{"delta":{"content":"done"},"finish_reason":null}]}`,
+			`data: {"choices":[{"delta":{"content":"\"}"},"finish_reason":null}]}`,
+			`data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}]}`,
+			`data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5}}`,
+			`data: [DONE]`,
+		}, "\n\n") + "\n\n"
+		_, _ = w.Write([]byte(body))
+	}))
+	defer server.Close()
+
+	adapter := NewOpenAI(staticRuntime(config.Runtime{Model: "gpt-test", BaseURL: server.URL}), tools.NewRegistry(nil, tools.Metadata{}))
+	response, err := adapter.GenerateStructured(context.Background(), testStructuredRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Status != message.StructuredOutputCompleted || string(response.JSON) != `{"summary":"done"}` || response.Diagnostics.StopReason != "stop" {
+		t.Fatalf("unexpected structured response: %#v", response)
+	}
+}
+
+func TestOpenAIStructuredOutputRetriesTransientStreamFailureOnce(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.Header().Set("content-type", "text/event-stream")
+		if calls == 1 {
+			_, _ = w.Write([]byte("data: {\"error\":{\"message\":\"Upstream HTTP/2 stream failed\"}}\n\ndata: [DONE]\n\n"))
+			return
+		}
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"summary\\\":\\\"done\\\"}\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer server.Close()
+
+	adapter := NewOpenAI(staticRuntime(config.Runtime{Model: "gpt-test", BaseURL: server.URL}), tools.NewRegistry(nil, tools.Metadata{}))
+	response, err := adapter.GenerateStructured(context.Background(), testStructuredRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || string(response.JSON) != `{"summary":"done"}` {
+		t.Fatalf("unexpected retry result: calls=%d response=%#v", calls, response)
+	}
+}
+
+func TestOpenAIStructuredOutputDoesNotRetryPermanentHTTPError(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": "schema is unsupported"}})
+	}))
+	defer server.Close()
+
+	adapter := NewOpenAI(staticRuntime(config.Runtime{Model: "gpt-test", BaseURL: server.URL}), tools.NewRegistry(nil, tools.Metadata{}))
+	_, err := adapter.GenerateStructured(context.Background(), testStructuredRequest())
+	if err == nil || calls != 1 || !strings.Contains(err.Error(), "schema is unsupported") {
+		t.Fatalf("unexpected permanent error result: calls=%d err=%v", calls, err)
+	}
+}
+
+func TestOpenAIStructuredOutputReportsNonJSONGatewayResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("content-type", "text/plain")
+		w.WriteHeader(http.StatusGatewayTimeout)
+		_, _ = w.Write([]byte("error code: 524"))
+	}))
+	defer server.Close()
+
+	adapter := NewOpenAI(staticRuntime(config.Runtime{Model: "gpt-test", BaseURL: server.URL}), tools.NewRegistry(nil, tools.Metadata{}))
+	_, err := adapter.GenerateStructured(context.Background(), testStructuredRequest())
+	if err == nil || !strings.Contains(err.Error(), "status 504") || !strings.Contains(err.Error(), "error code: 524") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }
 

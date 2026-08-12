@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 )
 
 func TestBuildConversationTurnsUsesProviderMessageIdentity(t *testing.T) {
@@ -13,7 +14,7 @@ func TestBuildConversationTurnsUsesProviderMessageIdentity(t *testing.T) {
 		Title:  "Windowing",
 		Messages: []ConversationMessage{
 			{MessageID: "orphan", Role: RoleAssistant, Content: "outside the first complete turn"},
-			{MessageID: "user-1", Role: RoleUser, Content: "question one"},
+			{MessageID: "user-1", Role: RoleUser, Content: "question one", OccurredAt: time.Unix(100, 0).UTC()},
 			{MessageID: "system-1", Role: RoleSystem, Content: "not evidence"},
 			{MessageID: "assistant-1", Role: RoleAssistant, Content: "answer one"},
 			{MessageID: "assistant-1b", Role: RoleAssistant, Content: "answer continuation"},
@@ -30,6 +31,9 @@ func TestBuildConversationTurnsUsesProviderMessageIdentity(t *testing.T) {
 	}
 	if turns[0].ID != "codex:user-1" {
 		t.Fatalf("turn ID = %q, want provider source-message key", turns[0].ID)
+	}
+	if turns[0].Index != 0 || !turns[0].OccurredAt().Equal(time.Unix(100, 0).UTC()) {
+		t.Fatalf("turn position was not derived from the source conversation: %#v", turns[0])
 	}
 	if len(turns[0].Messages) != 3 {
 		t.Fatalf("complete turn messages = %#v", turns[0].Messages)
@@ -76,12 +80,49 @@ func TestBuildConversationWindowsKeepsFinalPartialWindow(t *testing.T) {
 	}
 }
 
+func TestBuildConversationWindowsUsesRuneBudgetAndOverlap(t *testing.T) {
+	conversation := conversationWithTurns(4)
+	for index := range conversation.Messages {
+		conversation.Messages[index].Content = "12345"
+	}
+	windows, err := BuildConversationWindowsWithRuneLimit(conversation, 6, 1, 21)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(windows) != 3 || len(windows[0].Turns) != 2 || len(windows[1].Turns) != 2 || len(windows[2].Turns) != 2 {
+		t.Fatalf("unexpected rune-bounded windows: %#v", windows)
+	}
+	if windows[0].Turns[1].ID != windows[1].Turns[0].ID || windows[1].Turns[1].ID != windows[2].Turns[0].ID {
+		t.Fatalf("rune-bounded windows lost overlap: %#v", windows)
+	}
+}
+
+func TestBuildConversationWindowsKeepsOversizedTurnWholeWithoutDuplicateOverlap(t *testing.T) {
+	conversation := conversationWithTurns(3)
+	conversation.Messages[1].Content = "12345678901234567890"
+	windows, err := BuildConversationWindowsWithRuneLimit(conversation, 6, 1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(windows) != 3 {
+		t.Fatalf("window count = %d, want 3: %#v", len(windows), windows)
+	}
+	for index, window := range windows {
+		if len(window.Turns) != 1 || window.Turns[0].ID != fmt.Sprintf("codex:user-%02d", index+1) {
+			t.Fatalf("windows[%d] duplicated or split a Turn: %#v", index, window)
+		}
+	}
+}
+
 func TestBuildConversationWindowsRejectsInvalidInput(t *testing.T) {
 	conversation := conversationWithTurns(1)
 	for _, values := range [][2]int{{0, 0}, {6, -1}, {6, 6}, {6, 7}} {
 		if _, err := BuildConversationWindows(conversation, values[0], values[1]); err == nil {
 			t.Fatalf("size=%d overlap=%d: expected error", values[0], values[1])
 		}
+	}
+	if _, err := BuildConversationWindowsWithRuneLimit(conversation, 6, 1, -1); err == nil {
+		t.Fatal("expected negative rune limit to fail")
 	}
 
 	conversation.Messages[0].MessageID = ""

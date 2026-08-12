@@ -1,245 +1,207 @@
-# Markdown 知识库 V1 规范
+# Markdown 知识库规范 V1
 
-本文档定义 T05 的稳定契约，供 Markdown Planner、Markdown Writer 和 Retriever 复用。
+## 1. 目标
 
-T05 只定义笔记类型、Section、模板和路径规则，不实现对话分析、更新规划、文件增量写入或知识检索。
+知识库把 ChatGPT、Codex、Claude 等 AI 对话转化成两类长期资产：
 
-## 1. 目录与路径
+- Topic：可跨项目复用的知识正文；
+- Project：项目当前采用的方案、完成程度、任务和未决问题。
 
-知识库固定使用以下目录：
+Markdown 是唯一知识本体。系统不维护第二份权威知识状态、会话快照或跨批 TurnRefs。
+
+## 2. 目录
 
 ```text
 knowledge/
+├── index.md
 ├── topics/
+│   └── <topic>.md
 ├── projects/
+│   └── <project>.md
 └── inbox/
+    └── <inbox>.md
 ```
 
-映射关系：
+文件名由代码规范化。`index.md` 从 Markdown Catalog 确定性重建，不是第二份知识数据库。
 
-| NoteType | 知识库根目录内的目录 | 用途 |
-| --- | --- | --- |
-| `topic` | `topics/` | 长期积累某个知识领域的理解 |
-| `project` | `projects/` | 维护有目标、进度、决策和任务的项目 |
-| `inbox` | `inbox/` | 暂存无法可靠归类的对话整理结果 |
+## 3. Topic
 
-`MarkdownUpdatePlan.FilePath` 和 `ProcessingReceipt.Writes[].FilePath` 始终保存相对 `knowledge/` 的逻辑路径，例如：
-
-```text
-projects/个人-ai-对话知识助手.md
-```
-
-它们不保存 `knowledge/` 前缀或机器上的绝对路径。真正访问文件时，再由文件系统层将知识库根目录与逻辑路径组合。
-
-## 2. 固定 Section
-
-业务代码只能使用稳定的 Section ID，不依赖中文标题，也不允许 Planner 自由创建 Section ID。
-
-| Section ID | Project Heading | Topic Heading | Inbox Heading |
-| --- | --- | --- | --- |
-| `overview` | 项目概述 | 概述 | 摘要 |
-| `knowledge` | 核心知识 | 核心知识 | 核心知识 |
-| `decisions` | 已确定方案 | 不支持 | 决策 |
-| `progress` | 当前进度 | 不支持 | 进度 |
-| `tasks` | 下一步 | 不支持 | 任务 |
-| `questions` | 待解决问题 | 待解决问题 | 待解决问题 |
-
-固定顺序：
-
-```text
-Project: overview → knowledge → decisions → progress → tasks → questions
-Topic:   overview → knowledge → questions
-Inbox:   overview → knowledge → decisions → tasks → progress → questions
-```
-
-`Project + progress` 合法，`Topic + progress` 非法。
-
-“已确定方案”与“下一步”也可以保留已经失效的 Decision 和已经结束的 Task，用状态区分历史记录。只有 `active` Decision 表示当前方案；`superseded` 表示被新方案替代，`revoked` 表示已撤销且没有替代方案；只有 `todo`、`in_progress` Task 表示当前下一步。
-
-## 3. 空笔记模板
-
-### Project
+Topic 的层级是：
 
 ```markdown
-# {项目名称}
+# Topic
+
+## Category
+
+### Unit
+
+这里开始就是该知识点的正文。
+
+可以使用自然段、列表、表格和代码块。
+
+#### 可选的正文小标题
+
+H4 只在正文较长、确实需要分段时使用。
+```
+
+- H1 是知识领域，例如 `MySQL`；
+- H2 是分类，例如 `索引`、`事务`；
+- H3 是具体知识点，也是最小独立更新单元；
+- H3 以下是正文，不使用固定的 background、scenarios、process、decision、comparison、takeaway 模板；
+- H4 是可选的自然正文结构，不是封闭枚举。
+
+更新已有知识点时，Composer 使用“旧 H3 正文 + 当前批条目 + 条目关联的完整 Turns”重新综合，只替换目标 H3 的正文块，不重写整个 Topic 文件。
+
+## 4. Project
+
+Project 表达当前状态，使用固定 H2 模板，并在一个批次内只综合和写入一次：
+
+```markdown
+# 项目名称
 
 ## 项目概述
 
-<!-- mycode:id=summary -->
+当前目标、采用方案和完成程度。
 
 ## 核心知识
+
+### Unit
+
+项目内需要长期保留的知识正文。
 
 ## 已确定方案
 
+- [active] 已采用方案
+
 ## 当前进度
+
+- 已经实际完成的结果
 
 ## 下一步
 
-## 待解决问题
-```
-
-### Topic
-
-```markdown
-# {Topic 名称}
-
-## 概述
-
-<!-- mycode:id=summary -->
-
-## 核心知识
+- [todo] 真实待办
 
 ## 待解决问题
+
+- 尚未确定的问题
 ```
 
-### Inbox
+Decision 和 Task 使用封闭状态：
 
-```markdown
-# {对话标题或整理结果标题}
+- Decision：`active`、`superseded`、`rejected`、`revoked`；
+- Task：`todo`、`in_progress`、`completed`、`cancelled`。
 
-## 摘要
+AI 单方面建议不能自动成为 Decision；用户询问“怎么做”不能自动成为 Task；计划不能写成 Progress。
 
-<!-- mycode:id=summary -->
+### 4.1 Project 身份归一
 
-## 核心知识
+`Destination.Name` 是 Structurer 在局部 Window 中提出的项目名称，不直接等于最终项目身份。同一真实项目可能被写成“AI 对话知识库”“个人 AI 对话知识助手”等近义名称。
 
-## 决策
+处理规则：
 
-## 任务
+1. Destination 与 Catalog 中某个 Project H1 规范化后唯一精确匹配时，由代码直接绑定；
+2. 其余 Project Fragment 一次性交给 Project Resolver；
+3. Resolver 可以合并近义名称、绑定已有 Project，或在不确定时保持分开；
+4. 每个 Pending FragmentID 必须恰好被解析一次，ExistingProjectID 必须来自 Catalog；
+5. 绑定已有 Project 后，规范 H1、Catalog Project ID 和文件路径作为一个整体继续传给 Writer，不按标题二次猜测目标文件。
 
-## 进度
+Project Catalog ID 只在当前扫描和模型输出白名单校验中使用，不写入 Markdown，也不是跨批业务主键。
 
-## 待解决问题
-```
+### 4.2 Project 当前状态归并
 
-`overview` 是 Section ID，`summary` 是该 Section 内摘要条目的固定 Item ID。三个模板都预置不可见的 `summary` 锚点，以便 Planner 使用 `replace + target_item_id=summary`，而不需要 Writer 对摘要做另一套定位规则。
+Project Resolver 解决“这是哪个项目”；Project State Resolver 解决“这个项目现在怎样”。
 
-模板不包含 YAML Frontmatter、SourceMeta、标签或双向链接。
-
-## 4. 系统维护条目
-
-每个系统维护的条目前只有一行 HTML 注释作为不可见标识。用户在 Markdown 预览中只看到普通笔记内容。
-
-Knowledge：
-
-```markdown
-<!-- mycode:id=knowledge-82af31 -->
-- Retriever 是 Assistant 获取个人知识的内部能力。
-```
-
-Decision：
-
-```markdown
-<!-- mycode:id=decision-8d47f6 status=active -->
-- **决定**：顶层只保留 Processing 和 Assistant 两个 Workflow。
-  - **原因**：Retriever 不需要成为独立 Workflow。
-```
-
-如果原对话没有明确说明 Reason，则不输出原因行，也不输出“原因未知”等占位文本。
-
-Task：
-
-```markdown
-<!-- mycode:id=task-cd8231 status=todo -->
-- [ ] 设计 Conversation Analyzer Schema。
-```
-
-Progress：
-
-```markdown
-<!-- mycode:id=progress-3a34c1 -->
-- 完成 T05 Markdown 知识库规范和测试。
-```
-
-Question：
-
-```markdown
-<!-- mycode:id=question-62ad11 -->
-- Planner 如何识别语义上相同但名称不同的 Project？
-```
-
-V1 状态与可见 Markdown 的映射：
-
-| 对象 | 内部状态 | 可见形式 |
-| --- | --- | --- |
-| Decision | `active` | 普通决定，无额外标签 |
-| Decision | `superseded` | 删除线，并显示“已替代” |
-| Decision | `rejected` | 删除线，并显示“未采纳” |
-| Decision | `revoked` | 删除线，并显示“已撤销” |
-| Task | `todo` | `- [ ]` |
-| Task | `in_progress` | `- [ ]`，并显示“进行中” |
-| Task | `completed` | `- [x]` |
-| Task | `cancelled` | `- [x]`、删除线，并显示“已取消” |
-
-T05 只规定格式。具体条目渲染、状态同步和按 Item ID 增删改由 T10 Writer 实现。
-
-Writer 后续必须遵守以下边界：
-
-- 只自动修改带 `mycode:id` 标记的系统条目。
-- 保留用户写入的无标记内容。
-- 保留用户增加的未知 Section；未知 Section 不能成为 Planner 的写入目标。
-- 固定 Heading 是结构契约；用户重命名后不再被识别为对应的系统 Section，Writer 不能根据相似标题猜测。
-- 不依赖条目正文定位系统条目。
-
-## 5. 文件名规范化
-
-文件名由 Destination Name 确定性生成，只使用 Go 标准库：
-
-1. 输入必须是有效 UTF-8，去除前后空白并转为 Unicode 小写。
-2. 保留 Unicode 字母、数字和组合标记，因此中文可以原样保留；另外保留 `+` 和 `#`。
-3. 空白、路径分隔符、点和其他标点折叠为一个 `-`，移除首尾 `-`。
-4. 拒绝绝对路径、Windows 盘符路径，以及包含 `.` 或 `..` 路径段的输入。
-5. 规范化结果为空或属于 Windows 保留文件名时返回错误，不使用 `untitled` 兜底。
-6. 最终文件只允许位于对应 NoteType 的一级目录中，并使用小写 `.md` 扩展名。
-
-示例：
+State Resolver 处理当前批次中的 Decision、Task、Progress、Question。每个候选由代码附加：
 
 ```text
-" 个人 AI 对话知识助手 " → 个人-ai-对话知识助手
-"AI   Agent"              → ai-agent
-"AI/ML"                   → ai-ml
-"../outside"              → error
+ItemID
+Source
+ConversationID
+LatestTurnIndex
+LatestAt
 ```
 
-路径结果：
+- 同一 Conversation 使用 `Turn.Index` 判断先后；
+- 不同 Conversation 只有在双方时间可靠时才比较 `OccurredAt`；
+- 时间缺失时不强行推断跨 Conversation 覆盖关系；
+- 模型按 kind 建立 lineage，并从每个 lineage 选择当前 ItemID；
+- 代码校验每个 ItemID 恰好分组一次、当前项属于该 lineage，并拒绝可比较顺序中的旧项覆盖新项。
+
+最终状态边界：
+
+- Decisions 只保留当前 `active` 项；
+- Tasks 只保留当前 `todo` / `in_progress` 项，`completed` / `cancelled` 不进入“下一步”；
+- Progress 保留去重后的实际完成结果；
+- Question 已被后续明确结论解决时不再进入“待解决问题”。
+
+### 4.3 Project Composer 权限
+
+Project Composer 只负责生成 `Overview` 和 `Knowledge` 正文。它的输入只包含：
+
+- State Resolver 已确定的 `ResolvedProjectState`；
+- 本批 Knowledge 条目及其完整 Turns；
+- 已有 Project 的结构化“核心知识”H3（若存在）。
+
+Fragment 的概括性 `Summary` 不传给 Project Composer，避免早期方案或旧任务通过摘要重新进入 Overview。Decisions、Tasks、Progress、Questions 由代码从 `ResolvedProjectState` 直接附加，模型无权恢复已排除的旧状态。
+
+ItemID 是批内状态 lineage 和完整覆盖接口。状态时间位置从条目的 TurnRefs 派生，不增加 EventTurnID，也不持久化 ItemID。
+
+当前版本不解析已有 Project Markdown 的状态 H2 作为跨批输入。再次整理重叠历史范围时，重新读取该范围的会话；已有 Project H1、文件路径和“核心知识”H3 仍可复用。
+
+## 5. Inbox
+
+Inbox 只暂存当前上下文不足、无法可靠归类的 Unit。每个 Unit 使用一个 H3，正文由代码按知识、决定、任务、进度、问题确定性渲染，不调用正文 Composer。
+
+Inbox 不是永久分类。后续重新处理相关对话时，可以把内容解析到 Topic 或 Project。
+
+## 6. Catalog 与身份
+
+每次运行开始时扫描 `topics/`、`projects/`、`inbox/` 中的 Markdown：
+
+- H1 确定文档标题；
+- H2 确定 Category 或 Project 状态区；
+- H3 确定 Unit；
+- H3 正文保留为后续增量综合的历史知识。
+
+Catalog 只存在于当前进程内。内部 Unit ID 由文件路径、Category 和 Unit 标题稳定计算；Project ID 由文件路径和 Project H1 稳定计算。两者都只用于本批 Resolver 白名单校验，不写入 Markdown。
+
+最终 Markdown 不写消息索引、TurnRefs、ItemID 或 HTML 管理标记。用户关注的是知识正文和项目状态本身。
+
+## 7. 写入规则
+
+模型只产生语义 Draft，代码产生和执行 ChangeSet：
+
+1. 所有模型调用先完成；
+2. 同一文件的多个变更先在内存合并；
+3. Topic 只定位并替换目标 H3 正文；
+4. Project 一次渲染完整固定状态；已有项目直接使用 Project Resolver 选定的文件路径；
+5. 内容写入同目录临时文件；
+6. 重新解析并校验 H1/H2/H3、重复 Unit 和目标正文；
+7. 校验成功后原子替换正式文件；
+8. 重新扫描 Catalog 并生成 `index.md`。
+
+失败时不把未通过校验的内容写入正式 Markdown。重复处理允许产生措辞调整，但不得追加重复 H3，不得改动未涉及的 Topic 区域。
+
+当前 Writer 已实现候选内容校验、同文件临时写入和原子替换，但 `MarkdownChangeSet` 尚未包含 BaseRevision；扫描后到写入前的并发修改检测仍是后续收紧项。V1 不宣称提供多文件数据库事务。
+
+## 8. 会话引用边界
+
+每条 Structurer 内容绑定理解它所需的完整 TurnRefs。完整 Turn 可以覆盖原始问题、关键解释、追问、纠正、确认、最终方案、例子和状态变化。
+
+TurnRefs 和完整 Turn 只保存在当前批次的 `BatchCorpus` 内存中。普通增量更新依靠旧 Markdown 正文承接历史知识；用户要求重新整理历史时，重新读取指定范围的原始会话，不自动持久化或检索跨批聊天引用。
+
+同一 Conversation 的相关 Turns 按 `Turn.Index` 排序。不同 Conversation 始终保持独立 Bundle；时间可靠时按所选相关 Turns 中最晚的用户消息 `OccurredAt` 从旧到新排列，时间缺失时保持稳定顺序但不据此宣称覆盖关系。
+
+## 9. 当前实现版本
 
 ```text
-topic   + "Redis"                       → topics/redis.md
-project + "个人 AI 对话知识助手"          → projects/个人-ai-对话知识助手.md
-inbox   + "2026-08-02 codex abc123"     → inbox/2026-08-02-codex-abc123.md
+ConversationStructurerVersion = conversation-structurer-v2
+UnitResolverVersion = unit-resolver-v2
+ProjectResolverVersion = project-resolver-v1
+TopicUnitComposerVersion = topic-unit-composer-v2
+ProjectStateResolverVersion = project-state-resolver-v1
+ProjectStateSynthesizerVersion = project-state-synthesizer-v3
+MarkdownWriterVersion = markdown-writer-v1
 ```
 
-Inbox 的唯一名称由调用方提供，建议使用 Conversation ID，必要时附加日期。T05 不读取当前时间，也不生成随机 ID。
-
-文件名规范化只能消除大小写、空格和非法字符等形式差异，不能判断“个人 AI 知识助手”和“AI 知识助手”是不是同一个项目。已有笔记匹配、语义别名和 canonical Destination Name 属于 T09 Planner。
-
-当前路径校验是词法校验。T10 Writer 真正打开文件时，还需要防止符号链接将目标指向知识库目录之外。
-
-## 6. Go API
-
-实现位于 `internal/knowledge/markdown`，主要 API：
-
-```go
-GetNoteSpec(noteType NoteType) (NoteSpec, error)
-SectionHeading(noteType NoteType, section MarkdownSection) (string, error)
-ValidateSection(noteType NoteType, section MarkdownSection) error
-
-NormalizeNoteName(name string) (string, error)
-ValidateNoteName(name string) error
-BuildNoteRelativePath(noteType NoteType, name string) (string, error)
-ParseNoteRelativePath(relativePath string) (NoteType, error)
-ValidateNoteRelativePath(noteType NoteType, relativePath string) error
-BuildNotePath(root string, noteType NoteType, name string) (string, error)
-ValidateNotePath(root string, noteType NoteType, target string) error
-
-RenderEmptyNote(noteType NoteType, title string) (string, error)
-```
-
-`internal/knowledge/markdown` 是不依赖 Workflow 的基础规范包。`DestinationType` 到 `NoteType` 的转换由后续 Planner 在边界处显式完成并校验。
-
-## 7. 后续任务边界
-
-- T09 Planner：匹配已有 Topic/Project、确定 canonical Destination Name、生成 Inbox 唯一名、规划 Section 操作。
-- T10 Writer：创建目录和文件、解析 Markdown、按 Item ID 更新条目、渲染状态、保留用户内容、原子写入和符号链接防护。
-- T12：定义可安全写入 HTML 注释的 Item ID 字符规则，生成稳定 Item ID、处理幂等和保存 ProcessingReceipt；`summary` 只能作为 `overview` 的固定锚点。
-- T13 Retriever：按固定 Note/Section 规范读取和检索 Markdown。
+代码类型仍叫 `ProjectStateSynthesizer`，但 V3 的职责已经收窄为 Project Composer：模型只产出 Overview 和 Knowledge，当前状态由 Resolver 与代码控制。

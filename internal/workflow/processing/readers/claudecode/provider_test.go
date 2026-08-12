@@ -105,6 +105,9 @@ func TestProviderReadFiltersByTimestampAndMessageKind(t *testing.T) {
 		conversation.Messages[1].MessageID != "answer" || conversation.Messages[1].Content != "answer" {
 		t.Fatalf("unexpected messages: %#v", conversation.Messages)
 	}
+	if !conversation.Messages[0].OccurredAt.Equal(window.Start) || !conversation.Messages[1].OccurredAt.Equal(window.End.Add(-time.Nanosecond)) {
+		t.Fatalf("source message times were not preserved: %#v", conversation.Messages)
+	}
 	if client.messageProject != scope.ProjectDir {
 		t.Fatalf("project directory not forwarded: %q", client.messageProject)
 	}

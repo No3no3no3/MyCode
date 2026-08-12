@@ -24,11 +24,16 @@ func validateStructurerWindow(window ConversationWindow) error {
 	if len(window.Turns) == 0 {
 		return fmt.Errorf("turns are required")
 	}
+	seenTurns := make(map[string]struct{}, len(window.Turns))
 	seenMessages := make(map[string]struct{})
 	for turnIndex, turn := range window.Turns {
 		if strings.TrimSpace(turn.ID) == "" {
 			return fmt.Errorf("turns[%d].id is required", turnIndex)
 		}
+		if _, duplicate := seenTurns[turn.ID]; duplicate {
+			return fmt.Errorf("turns[%d] duplicates turn id %q", turnIndex, turn.ID)
+		}
+		seenTurns[turn.ID] = struct{}{}
 		if len(turn.Messages) < 2 || turn.Messages[0].Role != RoleUser {
 			return fmt.Errorf("turns[%d] must contain one user message followed by assistant messages", turnIndex)
 		}
@@ -60,21 +65,23 @@ func validateRawStructurerOutput(output rawStructurerOutput, window Conversation
 	if err := requireArray("units", output.Units); err != nil {
 		return err
 	}
-	conversation := conversationFromStructurerWindow(window)
+	allowedTurns := make(map[string]struct{}, len(window.Turns))
+	for _, turn := range window.Turns {
+		allowedTurns[turn.ID] = struct{}{}
+	}
 	seenUnits := make(map[string]struct{}, len(output.Units))
-	seenEvidence := make(map[string]string)
 	for unitIndex, unit := range output.Units {
 		prefix := fmt.Sprintf("units[%d]", unitIndex)
 		if err := unit.Destination.Validate(); err != nil {
 			return fmt.Errorf("%s.destination: %w", prefix, err)
 		}
-		if strings.TrimSpace(unit.UnitTitle) == "" {
-			return fmt.Errorf("%s.unit_title is required", prefix)
+		if err := validateUnitTitle(strings.TrimSpace(unit.UnitTitle)); err != nil {
+			return fmt.Errorf("%s: %w", prefix, err)
 		}
 		if strings.TrimSpace(unit.Summary) == "" {
 			return fmt.Errorf("%s.summary is required", prefix)
 		}
-		unitKey := string(unit.Destination.Type) + "\x00" + normalizeStructurerContent(unit.Destination.Name) + "\x00" + normalizeStructurerContent(unit.UnitTitle)
+		unitKey := unitGroupKey(unit.Destination, unit.UnitTitle)
 		if _, exists := seenUnits[unitKey]; exists {
 			return fmt.Errorf("%s duplicates an earlier destination/unit", prefix)
 		}
@@ -83,13 +90,7 @@ func validateRawStructurerOutput(output rawStructurerOutput, window Conversation
 		arrays := []struct {
 			name string
 			nil  bool
-		}{
-			{"knowledge", unit.Knowledge == nil},
-			{"decisions", unit.Decisions == nil},
-			{"tasks", unit.Tasks == nil},
-			{"progress", unit.Progress == nil},
-			{"questions", unit.Questions == nil},
-		}
+		}{{"knowledge", unit.Knowledge == nil}, {"decisions", unit.Decisions == nil}, {"tasks", unit.Tasks == nil}, {"progress", unit.Progress == nil}, {"questions", unit.Questions == nil}}
 		for _, array := range arrays {
 			if array.nil {
 				return fmt.Errorf("%s.%s must be an array", prefix, array.name)
@@ -103,42 +104,35 @@ func validateRawStructurerOutput(output rawStructurerOutput, window Conversation
 		}
 
 		for itemIndex, item := range unit.Knowledge {
-			if err := validateStructurerText(fmt.Sprintf("%s.knowledge[%d]", prefix, itemIndex), item, conversation); err != nil {
-				return err
-			}
-			if err := trackStructurerEvidence(prefix, item.Refs, seenEvidence); err != nil {
+			if err := validateRawSourcedItem(fmt.Sprintf("%s.knowledge[%d]", prefix, itemIndex), item.Content, item.TurnIDs, allowedTurns); err != nil {
 				return err
 			}
 		}
 		for itemIndex, item := range unit.Progress {
-			if err := validateStructurerText(fmt.Sprintf("%s.progress[%d]", prefix, itemIndex), item, conversation); err != nil {
-				return err
-			}
-			if err := trackStructurerEvidence(prefix, item.Refs, seenEvidence); err != nil {
+			if err := validateRawSourcedItem(fmt.Sprintf("%s.progress[%d]", prefix, itemIndex), item.Content, item.TurnIDs, allowedTurns); err != nil {
 				return err
 			}
 		}
 		for itemIndex, item := range unit.Questions {
-			if err := validateStructurerText(fmt.Sprintf("%s.questions[%d]", prefix, itemIndex), item, conversation); err != nil {
-				return err
-			}
-			if err := trackStructurerEvidence(prefix, item.Refs, seenEvidence); err != nil {
+			if err := validateRawSourcedItem(fmt.Sprintf("%s.questions[%d]", prefix, itemIndex), item.Content, item.TurnIDs, allowedTurns); err != nil {
 				return err
 			}
 		}
 		for itemIndex, item := range unit.Decisions {
-			if err := validateStructurerDecision(fmt.Sprintf("%s.decisions[%d]", prefix, itemIndex), item, conversation); err != nil {
-				return err
+			itemPrefix := fmt.Sprintf("%s.decisions[%d]", prefix, itemIndex)
+			if err := (Decision{Content: item.Content, Reason: item.Reason, Status: item.Status}).Validate(); err != nil {
+				return fmt.Errorf("%s: %w", itemPrefix, err)
 			}
-			if err := trackStructurerEvidence(prefix, appendStructurerRefs(item.ContentRefs, item.StatusRefs, item.ReasonRefs), seenEvidence); err != nil {
+			if err := validateRawSourcedItem(itemPrefix, item.Content, item.TurnIDs, allowedTurns); err != nil {
 				return err
 			}
 		}
 		for itemIndex, item := range unit.Tasks {
-			if err := validateStructurerTask(fmt.Sprintf("%s.tasks[%d]", prefix, itemIndex), item, conversation); err != nil {
-				return err
+			itemPrefix := fmt.Sprintf("%s.tasks[%d]", prefix, itemIndex)
+			if err := (Task{Content: item.Content, Status: item.Status}).Validate(); err != nil {
+				return fmt.Errorf("%s: %w", itemPrefix, err)
 			}
-			if err := trackStructurerEvidence(prefix, appendStructurerRefs(item.ContentRefs, item.StatusRefs), seenEvidence); err != nil {
+			if err := validateRawSourcedItem(itemPrefix, item.Content, item.TurnIDs, allowedTurns); err != nil {
 				return err
 			}
 		}
@@ -146,164 +140,130 @@ func validateRawStructurerOutput(output rawStructurerOutput, window Conversation
 	return nil
 }
 
-func validateStructurerText(prefix string, item rawStructurerText, conversation UnifiedConversation) error {
-	if strings.TrimSpace(item.Content) == "" {
+func validateRawSourcedItem(prefix, content string, turnIDs []string, allowed map[string]struct{}) error {
+	if strings.TrimSpace(content) == "" {
 		return fmt.Errorf("%s.content is required", prefix)
 	}
-	return validateStructurerEvidenceRefs(prefix+".refs", item.Refs, conversation, true)
-}
-
-func validateStructurerDecision(prefix string, item rawStructurerDecision, conversation UnifiedConversation) error {
-	if err := (Decision{Content: item.Content, Reason: item.Reason, Status: item.Status}).Validate(); err != nil {
-		return fmt.Errorf("%s: %w", prefix, err)
+	if turnIDs == nil {
+		return fmt.Errorf("%s.turn_ids must be an array", prefix)
 	}
-	if err := validateStructurerEvidenceRefs(prefix+".content_refs", item.ContentRefs, conversation, true); err != nil {
-		return err
+	if len(turnIDs) == 0 {
+		return fmt.Errorf("%s.turn_ids must contain at least one turn id", prefix)
 	}
-	if err := validateStructurerEvidenceRefs(prefix+".status_refs", item.StatusRefs, conversation, true); err != nil {
-		return err
-	}
-	if err := validateStructurerEvidenceRefs(prefix+".reason_refs", item.ReasonRefs, conversation, false); err != nil {
-		return err
-	}
-	if !hasUserStructurerEvidence(item.StatusRefs, conversation) {
-		return fmt.Errorf("%s.status_refs require user decision-state evidence", prefix)
-	}
-	if item.Reason == "" {
-		if len(item.ReasonRefs) != 0 {
-			return fmt.Errorf("%s.reason_refs must be empty when reason is empty", prefix)
+	seen := make(map[string]struct{}, len(turnIDs))
+	for index, turnID := range turnIDs {
+		if _, ok := allowed[turnID]; !ok {
+			return fmt.Errorf("%s.turn_ids[%d] %q is not present in the current window", prefix, index, turnID)
 		}
-	} else {
-		if len(item.ReasonRefs) == 0 {
-			return fmt.Errorf("%s.reason_refs must contain user causal evidence when reason is present", prefix)
+		if _, duplicate := seen[turnID]; duplicate {
+			return fmt.Errorf("%s.turn_ids[%d] duplicates an earlier turn id", prefix, index)
 		}
-		if !hasUserStructurerEvidence(item.ReasonRefs, conversation) {
-			return fmt.Errorf("%s.reason_refs require user causal evidence", prefix)
-		}
+		seen[turnID] = struct{}{}
 	}
 	return nil
-}
-
-func validateStructurerTask(prefix string, item rawStructurerTask, conversation UnifiedConversation) error {
-	if err := (Task{Content: item.Content, Status: item.Status}).Validate(); err != nil {
-		return fmt.Errorf("%s: %w", prefix, err)
-	}
-	if err := validateStructurerEvidenceRefs(prefix+".content_refs", item.ContentRefs, conversation, true); err != nil {
-		return err
-	}
-	if err := validateStructurerEvidenceRefs(prefix+".status_refs", item.StatusRefs, conversation, true); err != nil {
-		return err
-	}
-	allRefs := appendStructurerRefs(item.ContentRefs, item.StatusRefs)
-	if !hasUserStructurerEvidence(allRefs, conversation) {
-		return fmt.Errorf("%s requires user request or commitment evidence", prefix)
-	}
-	return nil
-}
-
-func trackStructurerEvidence(unitPrefix string, refs []evidenceRef, seen map[string]string) error {
-	local := make(map[string]struct{}, len(refs))
-	for _, ref := range refs {
-		key := fmt.Sprintf("%d\x00%s", ref.MessageIndex, ref.Quote)
-		if _, duplicateInsideItem := local[key]; duplicateInsideItem {
-			continue
-		}
-		local[key] = struct{}{}
-		if previousUnit, exists := seen[key]; exists && previousUnit != unitPrefix {
-			return fmt.Errorf("%s reuses concrete evidence already assigned to %s", unitPrefix, previousUnit)
-		}
-		seen[key] = unitPrefix
-	}
-	return nil
-}
-
-func appendStructurerRefs(groups ...[]evidenceRef) []evidenceRef {
-	total := 0
-	for _, group := range groups {
-		total += len(group)
-	}
-	result := make([]evidenceRef, 0, total)
-	for _, group := range groups {
-		result = append(result, group...)
-	}
-	return result
-}
-
-func conversationFromStructurerWindow(window ConversationWindow) UnifiedConversation {
-	messages := make([]ConversationMessage, 0)
-	for _, turn := range window.Turns {
-		messages = append(messages, turn.Messages...)
-	}
-	return UnifiedConversation{
-		ID: window.ConversationID, Source: window.Source, Title: window.ConversationTitle, Messages: messages,
-	}
 }
 
 func unitFragmentsFromRaw(window ConversationWindow, units []rawUnitFragment) []UnitFragment {
-	conversation := conversationFromStructurerWindow(window)
 	fragments := make([]UnitFragment, len(units))
 	for unitIndex, unit := range units {
 		fragment := UnitFragment{
 			Destination: unit.Destination,
 			UnitTitle:   strings.TrimSpace(unit.UnitTitle),
 			Summary:     strings.TrimSpace(unit.Summary),
-			Knowledge:   make([]string, len(unit.Knowledge)),
-			Decisions:   make([]Decision, len(unit.Decisions)),
-			Tasks:       make([]Task, len(unit.Tasks)),
-			Progress:    make([]string, len(unit.Progress)),
-			Questions:   make([]string, len(unit.Questions)),
-			Evidence:    []EvidenceRef{},
+			Knowledge:   make([]SourcedText, len(unit.Knowledge)),
+			Decisions:   make([]SourcedDecision, len(unit.Decisions)),
+			Tasks:       make([]SourcedTask, len(unit.Tasks)),
+			Progress:    make([]SourcedText, len(unit.Progress)),
+			Questions:   make([]SourcedText, len(unit.Questions)),
 		}
-		seenEvidence := make(map[string]struct{})
-		addRefs := func(refs []evidenceRef) {
-			for _, ref := range refs {
-				message := conversation.Messages[ref.MessageIndex]
-				evidence := EvidenceRef{
-					Message: SourceMessageRef{Source: window.Source, ConversationID: window.ConversationID, MessageID: message.MessageID},
-					Quote:   ref.Quote,
-				}
-				key := evidence.Message.Key() + "\x00" + evidence.Quote
-				if _, exists := seenEvidence[key]; exists {
-					continue
-				}
-				seenEvidence[key] = struct{}{}
-				fragment.Evidence = append(fragment.Evidence, evidence)
+		refs := func(turnIDs []string) []SourceTurnRef {
+			result := make([]SourceTurnRef, len(turnIDs))
+			for index, turnID := range turnIDs {
+				result[index] = SourceTurnRef{Source: window.Source, ConversationID: window.ConversationID, TurnID: turnID}
 			}
+			return result
 		}
 		for index, item := range unit.Knowledge {
-			fragment.Knowledge[index] = strings.TrimSpace(item.Content)
-			addRefs(item.Refs)
+			fragment.Knowledge[index] = SourcedText{Content: strings.TrimSpace(item.Content), TurnRefs: refs(item.TurnIDs)}
 		}
 		for index, item := range unit.Decisions {
-			fragment.Decisions[index] = Decision{Content: strings.TrimSpace(item.Content), Reason: strings.TrimSpace(item.Reason), Status: item.Status}
-			addRefs(appendStructurerRefs(item.ContentRefs, item.StatusRefs, item.ReasonRefs))
+			fragment.Decisions[index] = SourcedDecision{Content: strings.TrimSpace(item.Content), Reason: strings.TrimSpace(item.Reason), Status: item.Status, TurnRefs: refs(item.TurnIDs)}
 		}
 		for index, item := range unit.Tasks {
-			fragment.Tasks[index] = Task{Content: strings.TrimSpace(item.Content), Status: item.Status}
-			addRefs(appendStructurerRefs(item.ContentRefs, item.StatusRefs))
+			fragment.Tasks[index] = SourcedTask{Content: strings.TrimSpace(item.Content), Status: item.Status, TurnRefs: refs(item.TurnIDs)}
 		}
 		for index, item := range unit.Progress {
-			fragment.Progress[index] = strings.TrimSpace(item.Content)
-			addRefs(item.Refs)
+			fragment.Progress[index] = SourcedText{Content: strings.TrimSpace(item.Content), TurnRefs: refs(item.TurnIDs)}
 		}
 		for index, item := range unit.Questions {
-			fragment.Questions[index] = strings.TrimSpace(item.Content)
-			addRefs(item.Refs)
+			fragment.Questions[index] = SourcedText{Content: strings.TrimSpace(item.Content), TurnRefs: refs(item.TurnIDs)}
 		}
+
+		assignStableItemIDs(&fragment)
 		fragment.FragmentID = stableFragmentID(fragment)
 		fragments[unitIndex] = fragment
 	}
 	return fragments
 }
 
-func stableFragmentID(fragment UnitFragment) string {
-	parts := []string{
-		string(fragment.Destination.Type),
-		normalizeStructurerContent(fragment.Destination.Name),
-		normalizeStructurerContent(fragment.UnitTitle),
+func assignStableItemIDs(fragment *UnitFragment) {
+	set := func(kind, content, detail string, refs []SourceTurnRef) string {
+		parts := []string{string(fragment.Destination.Type), normalizeStructurerContent(fragment.Destination.Name), normalizeStructurerContent(fragment.UnitTitle), kind, normalizeStructurerContent(content), normalizeStructurerContent(detail)}
+		refKeys := make([]string, len(refs))
+		for index, ref := range refs {
+			refKeys[index] = ref.Key()
+		}
+		sort.Strings(refKeys)
+		parts = append(parts, refKeys...)
+		digest := sha256.Sum256([]byte(strings.Join(parts, "\x1f")))
+		return "item-" + hex.EncodeToString(digest[:8])
 	}
-	for _, evidence := range fragment.Evidence {
-		parts = append(parts, string(evidence.Message.Source)+"\x00"+evidence.Message.ConversationID+"\x00"+evidence.Message.MessageID+"\x00"+evidence.Quote)
+	for index := range fragment.Knowledge {
+		item := &fragment.Knowledge[index]
+		item.ItemID = set("knowledge", item.Content, "", item.TurnRefs)
+	}
+	for index := range fragment.Decisions {
+		item := &fragment.Decisions[index]
+		item.ItemID = set("decision", item.Content, item.Reason+"\x00"+string(item.Status), item.TurnRefs)
+	}
+	for index := range fragment.Tasks {
+		item := &fragment.Tasks[index]
+		item.ItemID = set("task", item.Content, string(item.Status), item.TurnRefs)
+	}
+	for index := range fragment.Progress {
+		item := &fragment.Progress[index]
+		item.ItemID = set("progress", item.Content, "", item.TurnRefs)
+	}
+	for index := range fragment.Questions {
+		item := &fragment.Questions[index]
+		item.ItemID = set("question", item.Content, "", item.TurnRefs)
+	}
+}
+
+func stableFragmentID(fragment UnitFragment) string {
+	parts := []string{string(fragment.Destination.Type), normalizeStructurerContent(fragment.Destination.Name), normalizeStructurerContent(fragment.UnitTitle)}
+	add := func(kind, content, detail string, refs []SourceTurnRef) {
+		refKeys := make([]string, len(refs))
+		for index, ref := range refs {
+			refKeys[index] = ref.Key()
+		}
+		sort.Strings(refKeys)
+		parts = append(parts, kind+"\x00"+normalizeStructurerContent(content)+"\x00"+normalizeStructurerContent(detail)+"\x00"+strings.Join(refKeys, "\x1e"))
+	}
+	for _, item := range fragment.Knowledge {
+		add("knowledge", item.Content, "", item.TurnRefs)
+	}
+	for _, item := range fragment.Decisions {
+		add("decision", item.Content, item.Reason+"\x00"+string(item.Status), item.TurnRefs)
+	}
+	for _, item := range fragment.Tasks {
+		add("task", item.Content, string(item.Status), item.TurnRefs)
+	}
+	for _, item := range fragment.Progress {
+		add("progress", item.Content, "", item.TurnRefs)
+	}
+	for _, item := range fragment.Questions {
+		add("question", item.Content, "", item.TurnRefs)
 	}
 	sort.Strings(parts[3:])
 	digest := sha256.Sum256([]byte(strings.Join(parts, "\x1f")))

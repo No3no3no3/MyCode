@@ -5,14 +5,8 @@ import (
 	"strings"
 )
 
-const (
-	// SummaryItemID 是概述内容的稳定标识，后续更新时不需要依赖自然语言标题定位。
-	SummaryItemID = "summary"
-	// SummaryMarker 会写入概述章节，供 Markdown Writer 精确查找摘要位置。
-	SummaryMarker = "<!-- mycode:id=" + SummaryItemID + " -->"
-)
-
-// RenderEmptyNote 按 NoteSpec 的固定章节顺序创建一份尚未填充内容的 Markdown 笔记。
+// RenderEmptyNote 创建一份尚未填充内容的 Markdown 笔记。Topic 和
+// Inbox 的 H2/H3 由实际 Unit 决定；Project 预置固定状态 H2。
 func RenderEmptyNote(noteType NoteType, title string) (string, error) {
 	// 标题会直接写入一级标题，所以先去除首尾空白并禁止换行注入额外 Markdown。
 	title = strings.TrimSpace(title)
@@ -43,12 +37,6 @@ func RenderEmptyNote(noteType NoteType, title string) (string, error) {
 		note.WriteString("## ")
 		note.WriteString(heading)
 		note.WriteByte('\n')
-		// 概述内容有固定标记，后续可以精确替换摘要而不用解析自然语言标题。
-		if section == SectionOverview {
-			note.WriteByte('\n')
-			note.WriteString(SummaryMarker)
-			note.WriteByte('\n')
-		}
 		// 章节之间保留一个空行，最后一节只保留标准结尾换行。
 		if index < len(spec.Sections)-1 {
 			note.WriteByte('\n')

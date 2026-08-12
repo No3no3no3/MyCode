@@ -44,10 +44,6 @@ func stringSchema() map[string]any {
 	return map[string]any{"type": "string"}
 }
 
-func integerSchema() map[string]any {
-	return map[string]any{"type": "integer"}
-}
-
 func enumStringSchema(values ...string) map[string]any {
 	items := make([]any, len(values))
 	for index, value := range values {

@@ -1,6 +1,6 @@
 # Conversation Reader V1
 
-T06 把 Codex 与 Claude Code 的历史对话统一为 `UnifiedConversation`。Reader 只负责发现、读取、按时间筛选和格式归一化，不分析知识，也不写 Markdown。
+Conversation Reader 把 Codex 与 Claude Code 的历史对话统一为 `UnifiedConversation`。Reader 只负责发现、读取、按时间筛选和格式归一化，不分析知识，也不写 Markdown。
 
 ## 统一读取契约
 
@@ -20,6 +20,25 @@ type ConversationProvider interface {
 
 发现候选会话时不能按创建日期筛选。一个一个月前建立、今天继续使用的会话，仍应被发现。Provider 先根据 `updated_at` / `lastModified` 找候选，再在 `Read` 中只保留时间窗内的内容。
 
+Reader 的统一消息契约保留来源能提供的最细消息时间：
+
+```go
+type ConversationMessage struct {
+    MessageID  string
+    Role       MessageRole
+    Content    string
+    OccurredAt time.Time
+}
+```
+
+`OccurredAt` 是这条消息在来源中发生的时间；来源无法可靠提供时允许为零值。Reader 不增加 `SourceOrder`，也不在消息层重新排序。Provider 输出保持来源原始顺序，后续 Turn Builder 为完整 Turn 生成 Conversation 内稳定的 `Index`。
+
+时间字段的职责边界：
+
+- `ConversationRef.CreatedAt` / `UpdatedAt`：只服务会话发现、范围筛选和列表顺序；
+- `ConversationMessage.OccurredAt`：服务相关 Turn 的跨 Conversation 时间判断；
+- 同一 Conversation 的先后关系最终以 `ConversationTurn.Index` 为准，不依赖时间戳。
+
 ## CodexProvider
 
 数据来源是 Codex App Server：
@@ -38,6 +57,7 @@ thread/read(includeTurns=true) → UnifiedConversation
 - 用户侧只保留 `userMessage` 的文本输入。
 - 助手侧只保留 `agentMessage` 的 `final_answer`；兼容没有 `phase` 的旧记录。
 - 排除 commentary、reasoning、工具调用与工具输出。
+- 用户消息的 `OccurredAt` 来自 Codex Turn 的 `startedAt`；助手最终消息优先使用 `completedAt`，缺失时回退到 `startedAt`。
 
 正在生成、失败或被中断的 Turn 不进入知识提取。若整段会话没有可用消息，返回可通过 `errors.Is` 判断的 `ErrNoMessagesInWindow`。
 
@@ -67,6 +87,7 @@ parent_tool_use_id
 
 - 只保留时间窗内的 user / assistant 文本块。
 - 排除 thinking、tool use、tool result、sidechain 和 subagent 内容。
+- 统一消息的 `OccurredAt` 来自 JSONL 外层信封的 `timestamp`。
 - SDK 消息 UUID 在索引中找不到时直接报兼容性错误，避免静默生成不完整笔记。
 - `CLAUDE_CONFIG_DIR` 可覆盖默认的 `~/.claude`。
 
@@ -77,11 +98,11 @@ cd internal/workflow/processing/readers/claudecode
 npm ci
 ```
 
-调用方需要向 `NewAgentSDKClient` 提供 Node 可执行文件和 `sidecar.mjs` 的绝对路径，再与 `FileTranscriptIndex` 一起创建 Provider。最终的生命周期管理和依赖注入属于 T11 Processing Handler，不在 T06 中组装。
+调用方需要向 `NewAgentSDKClient` 提供 Node 可执行文件和 `sidecar.mjs` 的绝对路径，再与 `FileTranscriptIndex` 一起创建 Provider。最终的生命周期管理和依赖注入由上层 Processing Pipeline 负责，不在 Reader 内组装。
 
 ## 暂不实现
 
 - ChatGPT 网页 Conversation Reader：TODO，当前没有注册 Provider。
-- Analyzer、Planner、Writer 与批处理编排。
-- 对正在生成的 Codex Turn 返回结构化诊断；T11/T17 应决定是提示跳过还是稍后重试。
-- Reader 结果的处理凭证、增量去重和重复写入保护；由 T12 负责。
+- 对正在生成的 Codex Turn 返回更细的结构化诊断；上层应决定提示跳过还是稍后重试。
+- Reader 不负责 Structurer、Resolver、Composer、批内 FragmentID 去重或 Markdown Writer；这些阶段已经由 Processing Pipeline 独立实现。
+- 不生成处理凭证、Fragment Ledger、持久化 TurnRefs 或跨批重复账本。

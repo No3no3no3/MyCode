@@ -135,9 +135,9 @@ func TestProviderReadKeepsOnlySupportedMessagesFromCompletedOverlappingTurns(t *
 		t.Fatal(err)
 	}
 	want := []processing.ConversationMessage{
-		{MessageID: "old-thread/user-1", Role: processing.RoleUser, Content: "First question\n\nsecond paragraph"},
-		{MessageID: "old-thread/assistant-1", Role: processing.RoleAssistant, Content: "Final answer"},
-		{MessageID: "old-thread/assistant-legacy-1", Role: processing.RoleAssistant, Content: "Legacy final answer"},
+		{MessageID: "old-thread/user-1", Role: processing.RoleUser, Content: "First question\n\nsecond paragraph", OccurredAt: time.Unix(900, 0).UTC()},
+		{MessageID: "old-thread/assistant-1", Role: processing.RoleAssistant, Content: "Final answer", OccurredAt: time.Unix(1_100, 0).UTC()},
+		{MessageID: "old-thread/assistant-legacy-1", Role: processing.RoleAssistant, Content: "Legacy final answer", OccurredAt: time.Unix(1_100, 0).UTC()},
 	}
 	if !reflect.DeepEqual(conversation.Messages, want) {
 		t.Fatalf("messages = %#v, want %#v", conversation.Messages, want)

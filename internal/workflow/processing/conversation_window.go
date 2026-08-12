@@ -3,6 +3,8 @@ package processing
 import (
 	"errors"
 	"fmt"
+	"time"
+	"unicode/utf8"
 )
 
 /**
@@ -15,6 +17,7 @@ Turn ID 使用用户消息的 source:messageID
 const (
 	DefaultTurnWindowSize    = 6
 	DefaultTurnWindowOverlap = 1
+	DefaultTurnWindowRunes   = 12000
 )
 
 var ErrNoCompleteTurns = errors.New("conversation contains no complete user-assistant turn")
@@ -23,7 +26,17 @@ var ErrNoCompleteTurns = errors.New("conversation contains no complete user-assi
 // 其 ID 即为用户消息的源消息键
 type ConversationTurn struct {
 	ID       string                `json:"id"`
+	Index    int                   `json:"index"`
 	Messages []ConversationMessage `json:"messages"`
+}
+
+// OccurredAt returns the source time of the user message that started the
+// turn. A zero value means the provider did not expose a reliable time.
+func (t ConversationTurn) OccurredAt() time.Time {
+	if len(t.Messages) == 0 || t.Messages[0].Role != RoleUser {
+		return time.Time{}
+	}
+	return t.Messages[0].OccurredAt
 }
 
 // ConversationWindow is the provider-neutral input boundary for one Chunk
@@ -60,6 +73,7 @@ func BuildConversationTurns(conversation UnifiedConversation) ([]ConversationTur
 				ConversationID: conversation.ID,
 				MessageID:      user.MessageID,
 			}.Key(),
+			Index:    len(turns),
 			Messages: append([]ConversationMessage(nil), pending...),
 		})
 	}
@@ -91,29 +105,45 @@ func BuildConversationTurns(conversation UnifiedConversation) ([]ConversationTur
 }
 
 func BuildDefaultConversationWindows(conversation UnifiedConversation) ([]ConversationWindow, error) {
-	return BuildConversationWindows(conversation, DefaultTurnWindowSize, DefaultTurnWindowOverlap)
+	return BuildConversationWindowsWithRuneLimit(conversation, DefaultTurnWindowSize, DefaultTurnWindowOverlap, DefaultTurnWindowRunes)
 }
 
 // BuildConversationWindows creates sliding windows and retains a final partial
 // window. For size=6 and overlap=1, the ranges are 1-6, 6-11, 11-16.
 func BuildConversationWindows(conversation UnifiedConversation, size, overlap int) ([]ConversationWindow, error) {
+	return BuildConversationWindowsWithRuneLimit(conversation, size, overlap, 0)
+}
+
+// BuildConversationWindowsWithRuneLimit preserves complete Turns while also
+// bounding model input size. A single Turn larger than maxRunes is kept whole
+// in its own Window; overlap is dropped when retaining it would prevent the
+// next Window from including any new Turn. maxRunes=0 disables the rune limit.
+func BuildConversationWindowsWithRuneLimit(conversation UnifiedConversation, size, overlap, maxRunes int) ([]ConversationWindow, error) {
 	if size <= 0 {
 		return nil, fmt.Errorf("turn window size must be positive")
 	}
 	if overlap < 0 || overlap >= size {
 		return nil, fmt.Errorf("turn window overlap must be between zero and size-1")
 	}
+	if maxRunes < 0 {
+		return nil, fmt.Errorf("turn window rune limit must not be negative")
+	}
 	turns, err := BuildConversationTurns(conversation)
 	if err != nil {
 		return nil, err
 	}
 
-	step := size - overlap
-	windows := make([]ConversationWindow, 0, (len(turns)+step-1)/step)
-	for start := 0; start < len(turns); start += step {
-		end := start + size
-		if end > len(turns) {
-			end = len(turns)
+	windows := make([]ConversationWindow, 0, (len(turns)+size-1)/size)
+	for start := 0; start < len(turns); {
+		end := start
+		windowRunes := 0
+		for end < len(turns) && end-start < size {
+			turnRunes := conversationTurnRunes(turns[end])
+			if end > start && maxRunes > 0 && windowRunes+turnRunes > maxRunes {
+				break
+			}
+			windowRunes += turnRunes
+			end++
 		}
 		windows = append(windows, ConversationWindow{
 			Source:            conversation.Source,
@@ -125,6 +155,28 @@ func BuildConversationWindows(conversation UnifiedConversation, size, overlap in
 		if end == len(turns) {
 			break
 		}
+		nextStart := end - overlap
+		if nextStart <= start {
+			nextStart = end
+		}
+		if maxRunes > 0 && nextStart < end {
+			nextRunes := conversationTurnRunes(turns[end])
+			for index := nextStart; index < end; index++ {
+				nextRunes += conversationTurnRunes(turns[index])
+			}
+			if nextRunes > maxRunes {
+				nextStart = end
+			}
+		}
+		start = nextStart
 	}
 	return windows, nil
+}
+
+func conversationTurnRunes(turn ConversationTurn) int {
+	total := 0
+	for _, item := range turn.Messages {
+		total += utf8.RuneCountInString(item.Content)
+	}
+	return total
 }

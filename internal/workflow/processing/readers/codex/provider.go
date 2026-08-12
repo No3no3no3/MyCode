@@ -205,6 +205,11 @@ func (p *Provider) Read(ctx context.Context, ref processing.ConversationRef, sco
 		if turn.Status != "completed" || !turnOverlaps(scope.Window, turn) {
 			continue
 		}
+		startedAt := unixTimestamp(turn.StartedAt)
+		completedAt := unixTimestamp(turn.CompletedAt)
+		if completedAt.IsZero() {
+			completedAt = startedAt
+		}
 		for _, item := range turn.Items {
 			switch item.Type {
 			case "userMessage":
@@ -220,9 +225,10 @@ func (p *Provider) Read(ctx context.Context, ref processing.ConversationRef, sco
 						return processing.UnifiedConversation{}, fmt.Errorf("Codex thread %q contains a user message without an App Server item id", ref.ID)
 					}
 					messages = append(messages, processing.ConversationMessage{
-						MessageID: canonicalMessageID(ref.ID, item.ID),
-						Role:      processing.RoleUser,
-						Content:   strings.Join(parts, "\n\n"),
+						MessageID:  canonicalMessageID(ref.ID, item.ID),
+						Role:       processing.RoleUser,
+						Content:    strings.Join(parts, "\n\n"),
+						OccurredAt: startedAt,
 					})
 				}
 			case "agentMessage":
@@ -232,9 +238,10 @@ func (p *Provider) Read(ctx context.Context, ref processing.ConversationRef, sco
 						return processing.UnifiedConversation{}, fmt.Errorf("Codex thread %q contains an assistant message without an App Server item id", ref.ID)
 					}
 					messages = append(messages, processing.ConversationMessage{
-						MessageID: canonicalMessageID(ref.ID, item.ID),
-						Role:      processing.RoleAssistant,
-						Content:   strings.TrimSpace(item.Text),
+						MessageID:  canonicalMessageID(ref.ID, item.ID),
+						Role:       processing.RoleAssistant,
+						Content:    strings.TrimSpace(item.Text),
+						OccurredAt: completedAt,
 					})
 				}
 			}
@@ -254,6 +261,13 @@ func (p *Provider) Read(ctx context.Context, ref processing.ConversationRef, sco
 		return processing.UnifiedConversation{}, fmt.Errorf("normalize Codex thread %q: %w", ref.ID, err)
 	}
 	return conversation, nil
+}
+
+func unixTimestamp(value *int64) time.Time {
+	if value == nil {
+		return time.Time{}
+	}
+	return time.Unix(*value, 0).UTC()
 }
 
 // canonicalMessageID preserves the App Server item ID while namespacing it by

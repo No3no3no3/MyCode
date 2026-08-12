@@ -1,4 +1,4 @@
-// Package markdown 定义 V1 Markdown 知识库的目录、章节和文件路径规范。
+// Package markdown 定义 Markdown 知识库的目录、Project 固定状态区和文件路径规范。
 package markdown
 
 import "fmt"
@@ -75,11 +75,7 @@ type noteDefinition struct {
 var noteDefinitions = map[NoteType]noteDefinition{
 	NoteTopic: {
 		directory: "topics",
-		sections: []sectionDefinition{
-			{id: SectionOverview, heading: "概述"},
-			{id: SectionKnowledge, heading: "核心知识"},
-			{id: SectionQuestions, heading: "待解决问题"},
-		},
+		sections:  []sectionDefinition{},
 	},
 	NoteProject: {
 		directory: "projects",
@@ -94,14 +90,7 @@ var noteDefinitions = map[NoteType]noteDefinition{
 	},
 	NoteInbox: {
 		directory: "inbox",
-		sections: []sectionDefinition{
-			{id: SectionOverview, heading: "摘要"},
-			{id: SectionKnowledge, heading: "核心知识"},
-			{id: SectionDecisions, heading: "决策"},
-			{id: SectionTasks, heading: "任务"},
-			{id: SectionProgress, heading: "进度"},
-			{id: SectionQuestions, heading: "待解决问题"},
-		},
+		sections:  []sectionDefinition{},
 	},
 }
 

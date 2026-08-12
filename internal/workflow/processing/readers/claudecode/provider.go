@@ -110,7 +110,7 @@ func (p *Provider) Read(ctx context.Context, ref processing.ConversationRef, sco
 		if content == "" {
 			continue
 		}
-		unified = append(unified, processing.ConversationMessage{MessageID: message.UUID, Role: role, Content: content})
+		unified = append(unified, processing.ConversationMessage{MessageID: message.UUID, Role: role, Content: content, OccurredAt: entry.Timestamp})
 	}
 	if len(unified) == 0 {
 		return processing.UnifiedConversation{}, fmt.Errorf("Claude session %q: %w", ref.ID, processing.ErrNoMessagesInWindow)

@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	ConversationStructurerVersion = "conversation-structurer-v1"
+	ConversationStructurerVersion = "conversation-structurer-v2"
 	structurerStageName           = "conversation structuring"
 )
 
@@ -20,8 +20,8 @@ var (
 )
 
 // ConversationStructurer converts one bounded conversation window into one or
-// more independent semantic units. It does not group across windows, update an
-// Evidence Note, or synthesize a final knowledge record.
+// more independent semantic units. It does not group across windows, resolve a
+// target H3, compose final prose, or write Markdown.
 type ConversationStructurer interface {
 	Version() string
 	Structure(context.Context, ConversationWindow) ([]UnitFragment, error)
@@ -56,36 +56,27 @@ type indexedStructurerTurn struct {
 }
 
 type indexedStructurerMessage struct {
-	MessageIndex int         `json:"message_index"`
-	MessageID    string      `json:"message_id"`
-	Role         MessageRole `json:"role"`
-	Content      string      `json:"content"`
-}
-
-type evidenceRef struct {
-	MessageIndex int    `json:"message_index"`
-	Quote        string `json:"quote"`
+	MessageID string      `json:"message_id"`
+	Role      MessageRole `json:"role"`
+	Content   string      `json:"content"`
 }
 
 type rawStructurerText struct {
-	Content string        `json:"content"`
-	Refs    []evidenceRef `json:"refs"`
+	Content string   `json:"content"`
+	TurnIDs []string `json:"turn_ids"`
 }
 
 type rawStructurerDecision struct {
-	Content     string         `json:"content"`
-	Reason      string         `json:"reason"`
-	Status      DecisionStatus `json:"status"`
-	ContentRefs []evidenceRef  `json:"content_refs"`
-	StatusRefs  []evidenceRef  `json:"status_refs"`
-	ReasonRefs  []evidenceRef  `json:"reason_refs"`
+	Content string         `json:"content"`
+	Reason  string         `json:"reason"`
+	Status  DecisionStatus `json:"status"`
+	TurnIDs []string       `json:"turn_ids"`
 }
 
 type rawStructurerTask struct {
-	Content     string        `json:"content"`
-	Status      TaskStatus    `json:"status"`
-	ContentRefs []evidenceRef `json:"content_refs"`
-	StatusRefs  []evidenceRef `json:"status_refs"`
+	Content string     `json:"content"`
+	Status  TaskStatus `json:"status"`
+	TurnIDs []string   `json:"turn_ids"`
 }
 
 type rawUnitFragment struct {
