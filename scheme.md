@@ -17,7 +17,7 @@
 | T03 | 批内上下文 | Turn、Window、BatchCorpus | 完整 Turn、6-Turn Window、批内语料恢复 | 🛠 |
 | T04 | 对话结构化 | Conversation Structurer V2 | `ConversationWindow -> UnitFragment[]`，每条内容绑定 TurnRefs | 🛠 |
 | T05 | 批内去重 | Fragment Deduper | 只按 FragmentID 去除 Window 重叠重复 | ✅ |
-| T06 | Markdown Catalog | Knowledge Catalog 与 Parser | 扫描 H1/H2/H3、保留 H3 正文、生成本批 Unit ID | 🛠 |
+| T06 | Markdown Catalog | 轻量 Catalog Index 与按需 Loader | 增量索引 H1/H2/H3、命中后读取正文 | 🛠 |
 | T07 | Unit 解析 | Unit Resolver | 精确匹配 fast path、未解决候选的一次批量语义判断 | 🛠 |
 | T08 | Topic 成文 | Topic Unit Composer | 一个 UnitGroup 生成一个 H3 正文 | 🛠 |
 | T09 | Project 身份 | Project Resolver | 近义名称归一、已有 Project H1 精确绑定 | 🛠 |
@@ -63,13 +63,14 @@ Reader
 ```text
 knowledge/
 ├── index.md
+├── .mycode/catalog-v1.json
 ├── topics/
 ├── projects/
 └── inbox/
 ```
 
-- Catalog 和 index.md 都从 Markdown 重建。
-- 不维护权威 JSON 索引或第二份知识状态。
+- Catalog 缓存和 index.md 都可从 Markdown 重建。
+- `catalog-v1.json` 是不含正文和 ProjectState 的派生缓存，不是第二份权威知识状态。
 - 不保存跨批 TurnRefs、会话快照或 Fragment Ledger。
 - 最终 Markdown 不写内部 ItemID、TurnRefs 或 HTML 管理标记。
 
@@ -127,7 +128,8 @@ ConversationTurn.Index         = Conversation 内稳定顺序
 - 只有“核心知识”使用 H3 Unit。
 - 一个 Project 在一个批次内只综合、写入一次。
 - 已有 Project H1 可作为精确身份复用，近义名称由 Project Resolver 归一。
-- 当前不解析已有 Project Markdown 的状态 H2；V1 暂不实现历史状态迁移。
+- Catalog 解析已有 Project 的 Overview、Knowledge 和状态 H2；日常批次把它作为旧快照，与时间上更晚的本批增量归并。
+- 更早或重叠历史 Scope 不能作为普通增量覆盖当前 Project；独立 rebuild 模式尚未实现。
 
 ### Unit Resolver
 
@@ -192,7 +194,7 @@ Project Fragment[]
 - Topic 文件可以包含多个不同 H3 变更。
 - Project 文件必须恰好包含一个完整状态变更。
 - V1 只保证单文件原子性，不宣称多文件数据库事务。
-- `BaseRevision` 和写前并发修改检测尚未实现，属于下一阶段收紧项。
+- Writer 使用 `BaseRevision` 拒绝覆盖 Loader 之后发生的并发修改。
 
 ## 当前实现位置
 
@@ -200,18 +202,20 @@ Project Fragment[]
 docs/knowledge-base-v1.md
 docs/pipeline-improvement-plan-v1.md
 
-internal/workflow/processing/batch_corpus.go
-internal/workflow/processing/conversation_structurer*.go
-internal/workflow/processing/unit_fragment_contracts.go
-internal/workflow/processing/unit_fragment_deduper.go
-internal/workflow/processing/knowledge_catalog.go
-internal/workflow/processing/unit_resolver.go
-internal/workflow/processing/project_resolver.go
-internal/workflow/processing/project_state_resolver.go
-internal/workflow/processing/topic_unit_composer.go
-internal/workflow/processing/project_state_synthesizer.go
-internal/workflow/processing/markdown_writer.go
-internal/workflow/processing/knowledge_pipeline.go
+internal/conversation/corpus.go
+internal/knowledge/pipeline/conversation_structurer*.go
+internal/knowledge/pipeline/unit_fragment.go
+internal/knowledge/pipeline/unit_fragment_deduper.go
+internal/knowledge/pipeline/catalog.go
+internal/knowledge/pipeline/catalog_index.go
+internal/knowledge/pipeline/catalog_loader.go
+internal/knowledge/pipeline/unit_resolver.go
+internal/knowledge/pipeline/project_resolver.go
+internal/knowledge/pipeline/project_state_resolver.go
+internal/knowledge/pipeline/topic_unit_composer.go
+internal/knowledge/pipeline/project_state_synthesizer.go
+internal/knowledge/pipeline/markdown_writer.go
+internal/knowledge/pipeline/pipeline.go
 ```
 
 当前阶段版本：
@@ -221,12 +225,12 @@ conversation-structurer-v2
 unit-resolver-v2
 project-resolver-v1
 topic-unit-composer-v2
-project-state-resolver-v1
-project-state-synthesizer-v3
-markdown-writer-v1
+project-state-resolver-v2
+project-state-synthesizer-v4
+markdown-writer-v2
 ```
 
-实现中的类型名仍是 `ProjectStateSynthesizer`，但 V3 已按 Project Composer 使用：模型只生成 Overview 与 Knowledge，状态字段由 Resolver 和代码控制。
+实现中的类型名仍是 `ProjectStateSynthesizer`，但 V4 已按 Project Composer 使用：模型只生成 Overview 与 Knowledge，状态字段由 Resolver 合并旧快照与本批增量后交给代码控制。
 
 ## 验收重点
 
@@ -245,14 +249,16 @@ markdown-writer-v1
 - 更新一个 H3 时同文件其他区域保持不变。
 - Project 固定 H2 缺失、重复或错序时拒绝写入。
 - 同文件重复目标 Change 被拒绝。
-- 文件 revision 变化时拒绝覆盖（待 BaseRevision 实现后验收）。
+- 正文 revision 变化但 Resolver 身份不变时按最新正文成文。
+- Resolver revision 变化时只重跑受影响的 Resolver。
+- Loader 后文件 revision 再变化时 Writer 拒绝覆盖。
 - 临时文件验证失败时正式文件保持不变。
 
 ## 当前验证状态
 
 已通过：
 
-- `internal/workflow/processing` 全部非 Live 测试；
+- `internal/conversation/...` 与 `internal/knowledge/pipeline` 全部非 Live 测试；
 - Codex Reader 与 Claude Code Reader 测试；
 - model 结构化输出与重试相关测试；
 - 全仓库 compile-only 检查；
@@ -264,4 +270,4 @@ markdown-writer-v1
 - Project 状态语义验收：同批已经出现授权 Decision 时，授权 Question 仍被保留；
 - 瞬时项目状态被提取为 Knowledge 后，仍可能绕过 State Resolver 进入 Overview 或核心知识；
 - 共享 byte-span Markdown Parser；
-- BaseRevision 和写前并发覆盖保护。
+- 共享 byte-span Markdown Parser。

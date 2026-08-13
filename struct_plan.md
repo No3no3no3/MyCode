@@ -29,15 +29,17 @@ UnifiedConversation[]
   -> Conversation Structurer V2
   -> UnitFragment[]
   -> FragmentID 精确去重
-  -> ScanKnowledgeCatalog
-  -> Topic: 代码唯一精确绑定 + Pending Unit Resolver -> Topic Unit Composer
+  -> OpenKnowledgeIndex（metadata freshness + catalog-v1.json）
+  -> Topic: 代码唯一精确绑定 + Pending Unit Resolver
+            -> 按需加载命中 H3 正文 -> Topic Unit Composer
   -> Project: 代码唯一精确绑定 + Pending Project Resolver
+              -> 按需加载命中 ProjectState
               -> Project State Resolver -> Project Composer
   -> Inbox: Deterministic Builder
   -> MarkdownChangeSet[]
   -> Markdown Writer
   -> knowledge/{topics,projects,inbox}/*.md
-  -> ScanKnowledgeCatalog + index.md
+  -> 增量刷新 catalog-v1.json + index.md
 ```
 
 所有模型调用先完成，Writer 最后统一处理文件变化。模型不直接生成路径、byte span 或文件操作。
@@ -49,6 +51,7 @@ UnifiedConversation[]
 ```text
 knowledge/
 ├── index.md
+├── .mycode/catalog-v1.json（派生缓存，可删除重建）
 ├── topics/*.md
 ├── projects/*.md
 └── inbox/*.md
@@ -56,9 +59,9 @@ knowledge/
 
 只有 Markdown 是权威知识状态：
 
-- Catalog 每次从 Markdown 扫描重建；
+- Catalog 正常从轻量派生缓存读取，只增量解析元数据变化的 Markdown；
 - index.md 从 Catalog 确定性生成；
-- 不维护权威 JSON 索引；
+- 不维护权威 JSON 索引，`catalog-v1.json` 不包含正文或 ProjectState；
 - 不保存跨批 TurnRefs；
 - 不保存会话快照；
 - 不保存 Fragment Ledger；
@@ -145,7 +148,7 @@ UnitFragment[]
 
 ## 7. Knowledge Catalog
 
-KnowledgeCatalog 从当前 Markdown 扫描构建：
+KnowledgeCatalog 从 `catalog-v1.json` 构建轻量内存视图：
 
 ```go
 type KnowledgeCatalog struct {
@@ -155,15 +158,15 @@ type KnowledgeCatalog struct {
 }
 ```
 
-Parser 读取：
+Index Builder 对新增或变化文件读取：
 
 - H1：文档标题；
 - Topic H2：动态 Category；
 - Topic/Project Knowledge H3：Unit；
-- H3 正文：后续增量综合的历史知识；
-- Project 固定 H2：当前结构化状态。
+- H3 标题：Resolver 身份；
+- 正文和 Project 固定 H2 状态不进入 Catalog，由 Loader 命中后读取。
 
-Catalog Unit ID 由文件路径、Category 和 Unit 标题计算，只在当前扫描及 Resolver 白名单校验中有效，不写入 Markdown。
+Catalog Unit ID 由文件路径、Category 和 Unit 标题计算，只用于 Resolver 白名单校验，不写入 Markdown。`ContentRevision` 覆盖完整文件字节；`ResolverRevision` 只覆盖 Resolver 可见的路径、H1/H2/H3 身份。
 
 ## 8. Unit Resolver
 
@@ -276,15 +279,15 @@ type TopicUnitDraft struct {
 - Decision、Progress、Task 和 Question 在各自 H2 下使用当前规范的可见列表格式；
 - Writer 不输出内部管理标记。
 
-Project State Resolver 先对当前批的 Decision、Task、Progress、Question 建立语义 lineage。代码为每个候选附加 ItemID、Source、ConversationID、Turn.Index 和可用的 OccurredAt；模型只选择每个 lineage 的当前 ItemID，代码校验完整覆盖、类型边界与可比较时间顺序。
+Project State Resolver 把已有 Project Markdown 解析出的当前快照作为 `existing` 基线，再与本批 `batch` Decision、Task、Progress、Question 建立语义 lineage。代码为每个候选附加 ItemID、Origin、Source、ConversationID、Turn.Index 和可用的 OccurredAt；`existing` 在时间上早于 `batch`，模型只选择每个 lineage 的当前 ItemID，代码校验完整覆盖、类型边界与可比较时间顺序。
 
 Project Composer 随后只根据 ResolvedProjectState、Knowledge 条目和相关完整 Turns 生成 Overview 与 Knowledge。Decisions、Tasks、Progress、Questions 由代码直接附加，Composer 不能恢复 Resolver 已排除的旧方案或过期任务。
 
 具体输出边界：Decisions 只保留 active；Tasks 只保留 todo / in_progress；completed / cancelled 不进入“下一步”；已解决 Question 可以没有当前项。Fragment Summary 不传给 Composer，避免旧状态经概括性文本绕过 Resolver。
 
-当前阶段不解析已有 Project Markdown 的状态 H2 作为跨批输入；V1 暂不实现历史状态格式兼容。已有 Project H1 与“核心知识”H3 可以由 Catalog 复用。
+本批未提及的旧状态默认保留；只有本批明确替换、撤销、完成、取消或解决时才关闭旧项。普通增量要求 Scope 在时间上向前推进；更早或重叠历史的 rebuild 模式暂未实现。
 
-绑定已有 Project 时，ProjectGroup 携带 Catalog ID、规范 H1、文件路径和结构化核心知识。Writer 直接使用该文件路径，不再按标题二次查找目标文件。
+绑定已有 Project 时，ProjectGroup 携带 Catalog ID、规范 H1、文件路径和完整结构化 ProjectState。Writer 直接使用该文件路径，不再按标题二次查找目标文件。
 
 ProjectState 包含：
 
@@ -345,12 +348,14 @@ type HeadingNode struct {
 
 ```go
 type MarkdownChangeSet struct {
-    FilePath string
-    Changes  []MarkdownChange
+    FilePath         string
+    BaseRevision     string
+    CheckBaseRevision bool
+    Changes          []MarkdownChange
 }
 ```
 
-`BaseRevision` 尚未进入当前代码契约。后续加入时用于扫描后到写入前的并发修改检测。
+Pipeline 为每个 ChangeSet 附加 Loader/Index 看到的 `BaseRevision`。Writer 在生成临时文件前和原子替换前校验当前内容 hash，变化时拒绝覆盖。
 
 同文件合并规则：
 
@@ -372,12 +377,13 @@ type MarkdownChangeSet struct {
   -> 写同目录临时文件
   -> fsync
   -> atomic rename
-  -> 重建 Catalog 和 index.md
+  -> 增量刷新受影响的 Catalog Entry
+  -> 重建 index.md
 ```
 
 V1 只保证单文件原子性。多文件批次会在任何 rename 前完成全部候选文件验证，但不宣称拥有数据库式跨文件事务。
 
-当前 Writer 已实现同文件合并、候选内容校验、临时文件和原子替换；BaseRevision 校验仍是待完成的工程收紧项。
+当前 Writer 已实现同文件合并、候选内容校验、临时文件、原子替换和 BaseRevision 校验。
 
 2026-08-10 真实 E2E 已证明 Project Resolver 能把 14 个 Fragment 归一到 1 个 ProjectGroup 并成功落盘。但状态语义仍有两个待收紧边界：已经存在授权 Decision 时，对应授权 Question 仍被保留；瞬时状态如果被 Structurer 分类为 Knowledge，仍可能绕过 State Resolver 出现在 Overview 或核心知识。
 
@@ -403,13 +409,14 @@ Reader
 Turn / Window / BatchCorpus
 Schema 和白名单校验
 FragmentID 去重
-Catalog 扫描
+Catalog metadata freshness check
+命中正文强 revision 校验与按需加载
 精确 Unit 匹配
 精确 Project H1 匹配
 状态 ItemID、类型和时间顺序校验
 Markdown Parser
 ChangeSet 合并
-revision 校验（待实现 BaseRevision）
+revision 校验
 临时文件、fsync、原子替换
 Index 重建
 ```
@@ -421,7 +428,9 @@ Index 重建
 - 同一 Topic H3 只生成一个最终 Draft；
 - 同一 Project 每批只运行一次 State Resolver 和 Composer；
 - Writer 按文件合并后写入；
-- BaseRevision 实现后，文件 revision 变化时拒绝覆盖并重新规划；
+- 正文变化但 ResolverRevision 不变时使用最新正文继续成文；
+- ResolverRevision 变化时只重跑受影响的 Resolver；
+- Loader 后文件再次变化时 Writer 按 BaseRevision 拒绝覆盖；
 - 模型输出非法时最多修复一次；
 - 语料超过上下文预算时返回结构化 overflow，不静默截断；
 - 候选 Markdown 验证失败时正式文件保持不变。
@@ -446,18 +455,20 @@ Index 重建
 docs/knowledge-base-v1.md
 docs/pipeline-improvement-plan-v1.md
 
-internal/workflow/processing/batch_corpus.go
-internal/workflow/processing/conversation_structurer*.go
-internal/workflow/processing/unit_fragment_contracts.go
-internal/workflow/processing/unit_fragment_deduper.go
-internal/workflow/processing/knowledge_catalog.go
-internal/workflow/processing/unit_resolver.go
-internal/workflow/processing/project_resolver.go
-internal/workflow/processing/project_state_resolver.go
-internal/workflow/processing/topic_unit_composer.go
-internal/workflow/processing/project_state_synthesizer.go
-internal/workflow/processing/markdown_writer.go
-internal/workflow/processing/knowledge_pipeline.go
+internal/conversation/corpus.go
+internal/knowledge/pipeline/conversation_structurer*.go
+internal/knowledge/pipeline/unit_fragment.go
+internal/knowledge/pipeline/unit_fragment_deduper.go
+internal/knowledge/pipeline/catalog.go
+internal/knowledge/pipeline/catalog_index.go
+internal/knowledge/pipeline/catalog_loader.go
+internal/knowledge/pipeline/unit_resolver.go
+internal/knowledge/pipeline/project_resolver.go
+internal/knowledge/pipeline/project_state_resolver.go
+internal/knowledge/pipeline/topic_unit_composer.go
+internal/knowledge/pipeline/project_state_synthesizer.go
+internal/knowledge/pipeline/markdown_writer.go
+internal/knowledge/pipeline/pipeline.go
 ```
 
 当前阶段版本：
@@ -467,12 +478,12 @@ ConversationStructurerVersion = conversation-structurer-v2
 UnitResolverVersion = unit-resolver-v2
 ProjectResolverVersion = project-resolver-v1
 TopicUnitComposerVersion = topic-unit-composer-v2
-ProjectStateResolverVersion = project-state-resolver-v1
-ProjectStateSynthesizerVersion = project-state-synthesizer-v3
-MarkdownWriterVersion = markdown-writer-v1
+ProjectStateResolverVersion = project-state-resolver-v2
+ProjectStateSynthesizerVersion = project-state-synthesizer-v4
+MarkdownWriterVersion = markdown-writer-v2
 ```
 
-代码类型仍名为 `ProjectStateSynthesizer`，但 V3 的模型职责已经是 Project Composer，只生成 Overview 与 Knowledge。
+代码类型仍名为 `ProjectStateSynthesizer`，但 V4 的模型职责是 Project Composer，只生成 Overview 与 Knowledge。
 
 ## 18. 当前验收标准
 
@@ -493,6 +504,6 @@ MarkdownWriterVersion = markdown-writer-v1
 - 更新目标 H3 时其他区域保持不变；
 - Project 固定 H2 缺失、重复或错序时拒绝；
 - 同文件重复目标 Change 被拒绝；
-- base revision 变化时拒绝覆盖（待 BaseRevision 实现后验收）；
+- base revision 变化时拒绝覆盖；
 - 临时文件解析失败时正式文件不变；
 - 重跑相同会话范围时结构不重复、旧知识不无故丢失。

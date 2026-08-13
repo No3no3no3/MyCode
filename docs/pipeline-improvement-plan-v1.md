@@ -58,7 +58,6 @@
 | 编号 | 问题 | 本质 |
 | --- | --- | --- |
 | P1 | Catalog 的标题扫描使用行号切片，Writer 也维护定位逻辑 | 需要共享无损、fence-aware、基于 byte span 的 Parser |
-| P2 | ChangeSet 尚未携带基础文件 revision | 需要写前 hash 校验，避免覆盖扫描后发生的并发修改 |
 | P3 | 多文件只能逐文件原子替换 | V1 明确只保证单文件原子性，并在提交前完成全部候选文件验证 |
 | P4 | 同批已有明确 Decision 时，对应 Question 仍可能被保留 | State Resolver 需要加强跨 kind 的“问题已被决定解决”判断与一致性校验 |
 | P5 | 瞬时项目状态可能被 Structurer 归入 Knowledge | 仅过滤状态数组不够，需要防止状态性 Knowledge 绕过 Resolver 污染 Overview/核心知识 |
@@ -73,9 +72,9 @@
     knowledge/projects/*.md
     knowledge/inbox/*.md
 
-KnowledgeCatalog、index.md 和未来 MOC 均从 Markdown 扫描或重建，不成为第二份知识数据库。
+KnowledgeCatalog、`index.md` 和未来 MOC 均可从 Markdown 重建，不成为第二份知识数据库。
 
-V1 不维护权威 index.json。每次运行开始时扫描 Markdown 的 H1/H2/H3 构建内存 Catalog；写入结束后重新扫描并生成导航 Index。
+`knowledge/.mycode/catalog-v1.json` 是派生缓存，不是权威状态。正常运行先用 `size + mtime` 检查 freshness，只重新解析新增、修改或删除的文件；缓存缺失、损坏或版本不兼容时从 Markdown 全量重建。Resolver 只读取轻量 H1/H2/H3 身份，正文和 ProjectState 在目标命中后由 Loader 按需读取。
 
 ### 2.2 每条结构化内容绑定完整 TurnRefs
 
@@ -120,7 +119,7 @@ TurnRefs 不是最终引用，也不渲染到 Markdown。它们只在当前批�
 - 批内去重；
 - 已有 Unit 与 Project H1 的唯一精确绑定；
 - Project 状态解析结果的 ItemID、类型和时间顺序校验；
-- Markdown Catalog 扫描；
+- 轻量 Catalog freshness check、命中正文加载与派生缓存修复；
 - H3 定位、ChangeSet、原子写入和写后验证；
 - Index 重建。
 
@@ -308,7 +307,7 @@ UnitTitle 是 Structurer 的模型输出。即使两个 Fragment 的 Destination
 
 ### 4.6 KnowledgeCatalog
 
-KnowledgeCatalog 在每次运行开始时从 Markdown 扫描构建：
+KnowledgeCatalog 从 `catalog-v1.json` 形成轻量内存视图：
 
     type KnowledgeCatalog struct {
         Topics   []TopicCatalogEntry
@@ -328,11 +327,11 @@ KnowledgeCatalog 在每次运行开始时从 Markdown 扫描构建：
     }
 
     type UnitEntry struct {
-        Title        string
-        BodyMarkdown string
+        ID    string
+        Title string
     }
 
-Catalog 是当前运行的内存视图，不单独持久化。
+Catalog 不包含 H3 正文、完整 Project Markdown 或 ProjectState。每个文件记录 `ContentRevision` 和只覆盖 Resolver 可见身份的 `ResolverRevision`：正文变化只刷新 Loader 输入；标题、层级或 Project 身份变化才使相关 Resolver 重跑。
 
 ### 4.7 UnitGroup
 
@@ -557,15 +556,16 @@ Composer 规则：
 
 同一 Project 在一个批次内只解析、综合一次，不能按 Unit 多次重写项目文件。
 
-State Resolver 输入本批该 Project 的 Decision、Task、Progress、Question 条目，以及条目 TurnRefs 对应的完整 Turns。代码为每个候选附加批内位置：
+State Resolver 输入已有 Project Markdown 解析出的当前快照、本批该 Project 的 Decision、Task、Progress、Question 条目，以及本批条目 TurnRefs 对应的完整 Turns。已有快照是上次成功批次的基线，本批 Scope 必须在时间上晚于它。代码为每个候选附加：
 
     ItemID
+    Origin（existing / batch）
     Source
     ConversationID
     LatestTurnIndex
     LatestAt
 
-同一 Conversation 使用 Turn.Index 判断先后；不同 Conversation 只有在双方时间均可靠时才使用 OccurredAt。缺少跨会话时间时不强行认定后者覆盖前者。
+`existing` 总是早于 `batch`；同一 Conversation 使用 Turn.Index 判断本批先后；不同 Conversation 只有在双方时间均可靠时才使用 OccurredAt。缺少跨会话时间时不强行认定一个 batch 候选覆盖另一个 batch 候选。
 
 Resolver 按 kind 把同一项状态组成 lineage，并从每组选择当前 ItemID：
 
@@ -574,13 +574,15 @@ Resolver 按 kind 把同一项状态组成 lineage，并从每组选择当前 It
 - Progress：保留去重后的实际完成结果；
 - Question：已被后续结论解决时可不保留当前项。
 
+本批没有涉及的旧 lineage 保留原当前项；只有本批明确改变状态时才关闭旧项。
+
 代码校验每个输入 ItemID 在同 kind 中恰好出现一次、当前 ItemID 必须属于其 lineage，并拒绝在可比较时间顺序中选择更旧条目。
 
 Project Composer 只接收：
 
 - 已解析的 ResolvedProjectState；
 - 本批 Knowledge 条目及其完整 Turns；
-- 已有 Project 的结构化核心知识 H3（若存在）。
+- 已有 Project 的完整结构化状态，包括 Overview 与核心知识（若存在）。
 
 Fragment Summary 不传给 Project Composer，避免早期方案或旧任务通过概括性文本绕过 State Resolver。Composer 模型只输出 Overview 和 Knowledge 正文。Decisions、Tasks、Progress、Questions 由代码直接从 ResolvedProjectState 附加，模型无权重新生成或恢复已排除的旧状态。
 
@@ -593,7 +595,7 @@ Fragment Summary 不传给 Project Composer，避免早期方案或旧任务通�
         Questions []string
     }
 
-当前阶段不解析已有 Project Markdown 的状态 H2 作为跨批输入；再次整理重叠历史范围时，直接重新读取该范围的会话。已有 Project H1 和“核心知识”H3 可以由 Catalog 复用。
+当前增量模式只处理时间上向前推进的 Scope。把更早或重叠历史范围重新整理为最新状态需要独立 rebuild 模式；在该模式实现前，不应把历史回放结果作为普通增量覆盖当前 Project。
 
 推荐 Project Markdown：
 
@@ -693,9 +695,10 @@ Project Writer：
 
     当前批 Project Fragments
       → Project Resolver 统一真实项目身份
-      → Project State Resolver 选出当前有效状态
+      + 已有 Project 完整状态快照
+      → Project State Resolver 合并并选出完整当前状态
       + Knowledge 条目及相关完整 Turns
-      + 已有结构化核心知识（若有）
+      + 已有 Overview / 核心知识（若有）
       → Project Composer 生成 Overview / Knowledge
       → 代码附加当前 Decisions / Tasks / Progress / Questions
       → 新 ProjectState
@@ -739,7 +742,7 @@ Project Writer：
 - Topic Unit Composer；
 - Project Composer；
 - Deterministic Writer；
-- Markdown Catalog 扫描与基础 index.md。
+- 轻量 Markdown Catalog 派生缓存、按需正文加载与基础 index.md。
 
 模型调用：
 
@@ -778,24 +781,24 @@ Project Writer：
 
 ### 8.1 当前实现
 
-- `reader.go` 与 `readers/*`：会话读取；
-- `conversation_window.go`：完整 Turn 与 Window；
+- `internal/conversation/provider.go` 与 `readers/*`：会话读取；
+- `internal/conversation/window.go`：完整 Turn 与 Window；
 - `conversation_structurer*.go`：Sourced Item + TurnRefs；
-- `batch_corpus.go`：批内完整 Turn 注册与恢复；
+- `internal/conversation/corpus.go`：批内完整 Turn 注册与恢复；
 - `unit_fragment_deduper.go`：只做批内 FragmentID 精确去重；
-- `knowledge_catalog.go`：从 Markdown 重建内存 Catalog；
+- `catalog_index.go`：`catalog-v1.json`、元数据 freshness check 和增量索引修复；
+- `catalog_loader.go`：命中 Unit 正文与 ProjectState 强 revision 校验和按需加载；
 - `unit_resolver.go`：批量语义归并和既有 Unit 白名单绑定；
 - `project_resolver.go`：近义项目身份归一和已有 Project H1 绑定；
 - `project_state_resolver.go`：项目状态 lineage 与当前项解析；
 - `topic_unit_composer.go`：Topic H3 正文综合；
 - `project_state_synthesizer.go`：基于已解析当前状态生成 Project 概述和核心知识；
 - `markdown_writer.go`：ChangeSet 合并、临时文件验证与原子替换；
-- `knowledge_pipeline.go`：完整批次编排和 index.md 重建。
+- `pipeline.go`：完整批次编排和 index.md 重建。
 
 ### 8.2 剩余收紧项
 
 - 抽出 Catalog/Writer 共用的 byte-span Markdown Parser；
-- ChangeSet 增加基础文件 revision，写入前重新校验；
 - 明确同目标 Change 冲突、Project 单状态变更和多文件部分提交语义；
 - 用 round-trip、fenced heading、重复 H2/H3 和并发 revision 测试覆盖边界。
 - 加强 Decision / Question 跨 kind 一致性，使明确采用或授权能够关闭对应问题；
@@ -803,7 +806,7 @@ Project Writer：
 
 ### 8.3 当前版本不包含
 
-- 权威 JSON 索引或第二份知识状态；
+- 权威 JSON 索引或第二份知识状态；`catalog-v1.json` 仅为可删除、可重建的派生缓存；
 - 跨批 TurnRefs、会话快照或 Fragment Ledger；
 - HTML 管理标记和持久 ItemID；
 - 并行双写或历史格式迁移；
@@ -817,11 +820,11 @@ Project Writer：
     UnitResolverVersion = unit-resolver-v2
     ProjectResolverVersion = project-resolver-v1
     TopicUnitComposerVersion = topic-unit-composer-v2
-    ProjectStateResolverVersion = project-state-resolver-v1
-    ProjectStateSynthesizerVersion = project-state-synthesizer-v3
-    MarkdownWriterVersion = markdown-writer-v1
+    ProjectStateResolverVersion = project-state-resolver-v2
+    ProjectStateSynthesizerVersion = project-state-synthesizer-v4
+    MarkdownWriterVersion = markdown-writer-v2
 
-实现类型仍名为 `ProjectStateSynthesizer`，但 V3 在架构中的角色是 Project Composer：模型只输出 Overview 与 Knowledge，状态字段由 State Resolver 和代码控制。
+实现类型仍名为 `ProjectStateSynthesizer`，但 V4 在架构中的角色是 Project Composer：模型只输出 Overview 与 Knowledge，状态字段由 Resolver 增量合并并由代码控制。
 
 ## 9. 测试与验收
 

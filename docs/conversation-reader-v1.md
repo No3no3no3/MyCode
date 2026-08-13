@@ -2,9 +2,11 @@
 
 Conversation Reader 把 Codex 与 Claude Code 的历史对话统一为 `UnifiedConversation`。Reader 只负责发现、读取、按时间筛选和格式归一化，不分析知识，也不写 Markdown。
 
+`UnifiedConversation` 表示 Provider 在指定 `ConversationScope` 内读取并归一化后的会话消息集合，不表示来源中的整段完整历史会话。
+
 ## 统一读取契约
 
-入口契约位于 `internal/workflow/processing/reader.go`：
+入口契约位于 `internal/conversation/provider.go`：
 
 ```go
 type ConversationProvider interface {
@@ -94,15 +96,15 @@ parent_tool_use_id
 Claude sidecar 依赖已由 `package-lock.json` 锁定。首次运行或构建发布包前执行：
 
 ```bash
-cd internal/workflow/processing/readers/claudecode
+cd internal/conversation/readers/claudecode
 npm ci
 ```
 
-调用方需要向 `NewAgentSDKClient` 提供 Node 可执行文件和 `sidecar.mjs` 的绝对路径，再与 `FileTranscriptIndex` 一起创建 Provider。最终的生命周期管理和依赖注入由上层 Processing Pipeline 负责，不在 Reader 内组装。
+调用方需要向 `NewAgentSDKClient` 提供 Node 可执行文件和 `sidecar.mjs` 的绝对路径，再与 `FileTranscriptIndex` 一起创建 Provider。最终的生命周期管理和依赖注入由上层 Knowledge Pipeline 负责，不在 Reader 内组装。
 
 ## 暂不实现
 
 - ChatGPT 网页 Conversation Reader：TODO，当前没有注册 Provider。
 - 对正在生成的 Codex Turn 返回更细的结构化诊断；上层应决定提示跳过还是稍后重试。
-- Reader 不负责 Structurer、Resolver、Composer、批内 FragmentID 去重或 Markdown Writer；这些阶段已经由 Processing Pipeline 独立实现。
+- Reader 不负责 Structurer、Resolver、Composer、批内 FragmentID 去重或 Markdown Writer；这些阶段位于 `internal/knowledge/pipeline`。
 - 不生成处理凭证、Fragment Ledger、持久化 TurnRefs 或跨批重复账本。

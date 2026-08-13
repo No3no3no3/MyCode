@@ -13,11 +13,12 @@ import (
 	"time"
 
 	"mycode/internal/config"
+	"mycode/internal/conversation"
+	"mycode/internal/conversation/readers/codex"
+	knowledgepipeline "mycode/internal/knowledge/pipeline"
 	"mycode/internal/model"
 	"mycode/internal/tools"
 	"mycode/internal/workflow"
-	"mycode/internal/workflow/processing"
-	"mycode/internal/workflow/processing/readers/codex"
 )
 
 const input = "帮我整理下今天codex的对话"
@@ -50,7 +51,7 @@ func run(ctx context.Context) error {
 		}
 	}
 	start := time.Date(selectedDay.Year(), selectedDay.Month(), selectedDay.Day(), 0, 0, 0, 0, location)
-	scope := processing.ConversationScope{Window: processing.TimeWindow{Start: start, End: start.AddDate(0, 0, 1)}}
+	scope := conversation.ConversationScope{Window: conversation.TimeWindow{Start: start, End: start.AddDate(0, 0, 1)}}
 
 	runtime, err := config.LoadRuntime(cwd)
 	if err != nil {
@@ -88,28 +89,28 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("no Codex conversations found for today")
 	}
 
-	conversations := make([]processing.UnifiedConversation, 0, len(references))
+	conversations := make([]conversation.UnifiedConversation, 0, len(references))
 	for _, reference := range references {
-		conversation, err := provider.Read(ctx, reference, scope)
-		if errors.Is(err, processing.ErrNoMessagesInWindow) {
+		normalized, err := provider.Read(ctx, reference, scope)
+		if errors.Is(err, conversation.ErrNoMessagesInWindow) {
 			continue
 		}
 		if err != nil {
 			return fmt.Errorf("read Codex conversation %q: %w", reference.ID, err)
 		}
-		if _, err := processing.BuildConversationTurns(conversation); errors.Is(err, processing.ErrNoCompleteTurns) {
+		if _, err := conversation.BuildConversationTurns(normalized); errors.Is(err, conversation.ErrNoCompleteTurns) {
 			continue
 		} else if err != nil {
-			return fmt.Errorf("validate turns for conversation %q: %w", conversation.ID, err)
+			return fmt.Errorf("validate turns for conversation %q: %w", normalized.ID, err)
 		}
-		conversations = append(conversations, conversation)
+		conversations = append(conversations, normalized)
 	}
 	if len(conversations) == 0 {
 		return fmt.Errorf("today's conversations contain no complete turns")
 	}
 
 	knowledgeRoot := filepath.Join(cwd, "knowledge")
-	pipeline, err := processing.NewKnowledgePipeline(knowledgeRoot, runtimeModel)
+	pipeline, err := knowledgepipeline.NewKnowledgePipeline(knowledgeRoot, runtimeModel)
 	if err != nil {
 		return fmt.Errorf("construct knowledge pipeline: %w", err)
 	}

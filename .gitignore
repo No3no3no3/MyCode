@@ -1,6 +1,6 @@
 .env
-knowledge
-knowledge_bak
+/knowledge/
+/knowledge_bak/
 start-codex.sh
 mycode
 .playwright-mcp

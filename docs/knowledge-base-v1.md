@@ -111,10 +111,11 @@ Project Catalog ID 只在当前扫描和模型输出白名单校验中使用，�
 
 Project Resolver 解决“这是哪个项目”；Project State Resolver 解决“这个项目现在怎样”。
 
-State Resolver 处理当前批次中的 Decision、Task、Progress、Question。每个候选由代码附加：
+日常运行采用增量合并：已有 Project Markdown 是上次成功批次后的完整当前快照，本批 Scope 必须在时间上晚于该快照。Catalog 解析旧 Overview、Knowledge、Decision、Task、Progress、Question；State Resolver 再把旧状态与本批 Decision、Task、Progress、Question 一起归并。每个候选由代码附加：
 
 ```text
 ItemID
+Origin（existing / batch）
 Source
 ConversationID
 LatestTurnIndex
@@ -122,6 +123,7 @@ LatestAt
 ```
 
 - 同一 Conversation 使用 `Turn.Index` 判断先后；
+- `existing` 是基线，时间上早于所有 `batch` 候选；
 - 不同 Conversation 只有在双方时间可靠时才比较 `OccurredAt`；
 - 时间缺失时不强行推断跨 Conversation 覆盖关系；
 - 模型按 kind 建立 lineage，并从每个 lineage 选择当前 ItemID；
@@ -134,19 +136,21 @@ LatestAt
 - Progress 保留去重后的实际完成结果；
 - Question 已被后续明确结论解决时不再进入“待解决问题”。
 
+本批未提及的旧状态默认保留；只有本批明确替换、撤销、完成、取消或解决时，才关闭同一 lineage 中的旧状态。当前增量模式不适用于把早期历史 Scope 当成最新增量回放；历史重建需要独立的 rebuild 模式。
+
 ### 4.3 Project Composer 权限
 
 Project Composer 只负责生成 `Overview` 和 `Knowledge` 正文。它的输入只包含：
 
 - State Resolver 已确定的 `ResolvedProjectState`；
 - 本批 Knowledge 条目及其完整 Turns；
-- 已有 Project 的结构化“核心知识”H3（若存在）。
+- 已有 Project 的完整结构化状态，包括旧 Overview 与 Knowledge（若存在）。
 
 Fragment 的概括性 `Summary` 不传给 Project Composer，避免早期方案或旧任务通过摘要重新进入 Overview。Decisions、Tasks、Progress、Questions 由代码从 `ResolvedProjectState` 直接附加，模型无权恢复已排除的旧状态。
 
 ItemID 是批内状态 lineage 和完整覆盖接口。状态时间位置从条目的 TurnRefs 派生，不增加 EventTurnID，也不持久化 ItemID。
 
-当前版本不解析已有 Project Markdown 的状态 H2 作为跨批输入。再次整理重叠历史范围时，重新读取该范围的会话；已有 Project H1、文件路径和“核心知识”H3 仍可复用。
+Writer 仍然一次渲染完整 Project，但输入必须是旧快照与本批增量归并后的完整 `ProjectState`。Markdown 不持久化 ItemID；旧列表项只在当前 Resolver 调用中获得临时候选 ID。
 
 ## 5. Inbox
 
@@ -156,14 +160,16 @@ Inbox 不是永久分类。后续重新处理相关对话时，可以把内容�
 
 ## 6. Catalog 与身份
 
-每次运行开始时扫描 `topics/`、`projects/`、`inbox/` 中的 Markdown：
+正常运行从 `knowledge/.mycode/catalog-v1.json` 读取轻量 Catalog，并用文件 `size + mtime` 检查 freshness。只对新增、修改或删除的 Markdown 增量修复索引；缓存缺失、损坏或版本不兼容时才全量扫描：
 
 - H1 确定文档标题；
 - H2 确定 Category 或 Project 状态区；
 - H3 确定 Unit；
-- H3 正文保留为后续增量综合的历史知识。
+- H3 正文不进入轻量 Catalog，Resolver 命中后再按需加载。
 
-Catalog 只存在于当前进程内。内部 Unit ID 由文件路径、Category 和 Unit 标题稳定计算；Project ID 由文件路径和 Project H1 稳定计算。两者都只用于本批 Resolver 白名单校验，不写入 Markdown。
+内部 Unit ID 由文件路径、Category 和 Unit 标题稳定计算；Project ID 由文件路径和 Project H1 稳定计算。两者只用于 Resolver 白名单校验，不写入 Markdown。`catalog-v1.json` 是可删除、可重建的派生缓存，Markdown 仍是唯一事实源。
+
+每个缓存文件项同时记录完整内容的 `ContentRevision` 和 Resolver 可见身份的 `ResolverRevision`。Loader 发现前者变化但后者不变时使用最新正文继续 Composer；只有 H1/H2/H3、路径或 Project 身份改变时，才刷新 Catalog 并重跑受影响的 Resolver。
 
 最终 Markdown 不写消息索引、TurnRefs、ItemID 或 HTML 管理标记。用户关注的是知识正文和项目状态本身。
 
@@ -178,11 +184,11 @@ Catalog 只存在于当前进程内。内部 Unit ID 由文件路径、Category 
 5. 内容写入同目录临时文件；
 6. 重新解析并校验 H1/H2/H3、重复 Unit 和目标正文；
 7. 校验成功后原子替换正式文件；
-8. 重新扫描 Catalog 并生成 `index.md`。
+8. 增量刷新已写文件的 `catalog-v1.json` Entry，并生成 `index.md`。
 
 失败时不把未通过校验的内容写入正式 Markdown。重复处理允许产生措辞调整，但不得追加重复 H3，不得改动未涉及的 Topic 区域。
 
-当前 Writer 已实现候选内容校验、同文件临时写入和原子替换，但 `MarkdownChangeSet` 尚未包含 BaseRevision；扫描后到写入前的并发修改检测仍是后续收紧项。V1 不宣称提供多文件数据库事务。
+当前 Writer 已实现候选内容校验、同文件临时写入、原子替换和 `BaseRevision` 写前校验。Loader 读取后若用户再次修改 Markdown，Writer 会拒绝覆盖。V1 不宣称提供多文件数据库事务。
 
 ## 8. 会话引用边界
 
@@ -199,9 +205,9 @@ ConversationStructurerVersion = conversation-structurer-v2
 UnitResolverVersion = unit-resolver-v2
 ProjectResolverVersion = project-resolver-v1
 TopicUnitComposerVersion = topic-unit-composer-v2
-ProjectStateResolverVersion = project-state-resolver-v1
-ProjectStateSynthesizerVersion = project-state-synthesizer-v3
-MarkdownWriterVersion = markdown-writer-v1
+ProjectStateResolverVersion = project-state-resolver-v2
+ProjectStateSynthesizerVersion = project-state-synthesizer-v4
+MarkdownWriterVersion = markdown-writer-v2
 ```
 
-代码类型仍叫 `ProjectStateSynthesizer`，但 V3 的职责已经收窄为 Project Composer：模型只产出 Overview 和 Knowledge，当前状态由 Resolver 与代码控制。
+代码类型仍叫 `ProjectStateSynthesizer`，但 V4 的职责是 Project Composer：模型只产出 Overview 和 Knowledge，完整当前状态由 Resolver 合并旧快照与本批增量后交给代码附加。
