@@ -10,7 +10,7 @@ import (
 	"mycode/internal/core/message"
 )
 
-func TestKnowledgePipelineWritesTopicAndRebuildsCatalogAndIndex(t *testing.T) {
+func TestKnowledgeAssimilationPlansBeforeCommitAndRebuildsIndexes(t *testing.T) {
 	root := t.TempDir()
 	conversation := UnifiedConversation{ID: "conversation-topic", Source: SourceCodex, Title: "MySQL", Messages: []ConversationMessage{
 		{MessageID: "user-1", Role: RoleUser, Content: "联合索引为什么有最左前缀？"},
@@ -33,15 +33,23 @@ func TestKnowledgePipelineWritesTopicAndRebuildsCatalogAndIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := pipeline.Run(context.Background(), []UnifiedConversation{conversation})
+	t.Cleanup(func() { _ = pipeline.Close() })
+	proposal, err := pipeline.Plan(context.Background(), []UnifiedConversation{conversation})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Fragments) != 1 || len(result.Catalog.Topics) != 1 {
-		t.Fatalf("unexpected result: %#v", result)
+	if len(proposal.ChangeSets) != 1 || proposal.ChangeSets[0].FilePath != "topics/mysql.md" {
+		t.Fatalf("unexpected proposal: %#v", proposal)
 	}
-	if !result.MarkdownCommitted || !result.CatalogIndexUpdated || result.CatalogRepairNeeded {
-		t.Fatalf("unexpected commit status: %#v", result)
+	if _, err := os.Stat(filepath.Join(root, "topics", "mysql.md")); !os.IsNotExist(err) {
+		t.Fatalf("Plan must not write Markdown, stat error=%v", err)
+	}
+	committed, err := pipeline.Commit(context.Background(), proposal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(committed.ChangedFiles) != 1 || committed.ChangedFiles[0] != "topics/mysql.md" {
+		t.Fatalf("unexpected commit result: %#v", committed)
 	}
 	note, err := os.ReadFile(filepath.Join(root, "topics", "mysql.md"))
 	if err != nil {
@@ -96,6 +104,7 @@ func TestKnowledgePipelineSynthesizesProjectOnlyOncePerBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = pipeline.Close() })
 	result, err := pipeline.Run(context.Background(), []UnifiedConversation{conversation})
 	if err != nil {
 		t.Fatal(err)
@@ -190,6 +199,7 @@ func TestKnowledgePipelinePreservesExistingProjectStateDuringIncrementalKnowledg
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = pipeline.Close() })
 	if _, err := pipeline.Run(context.Background(), []UnifiedConversation{conversation}); err != nil {
 		t.Fatal(err)
 	}

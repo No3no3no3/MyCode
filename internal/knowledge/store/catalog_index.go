@@ -1,4 +1,4 @@
-package pipeline
+package store
 
 import (
 	"crypto/sha256"
@@ -406,6 +406,12 @@ func validateCatalogFileRecord(record catalogFileRecord) error {
 func contentRevision(contents []byte) string {
 	digest := sha256.Sum256(contents)
 	return "sha256:" + hex.EncodeToString(digest[:])
+}
+
+// ContentRevision returns the revision format shared by readers, writers and
+// Pipeline compatibility code.
+func ContentRevision(contents []byte) string {
+	return contentRevision(contents)
 }
 
 func topicResolverRevision(entry TopicCatalogEntry) string {

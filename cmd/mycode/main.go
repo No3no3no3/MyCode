@@ -2,20 +2,25 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"mycode/internal/cli/manage"
 	"mycode/internal/config"
 	"mycode/internal/core/message"
 	"mycode/internal/core/permissions"
+	knowledgeAgentTools "mycode/internal/knowledge/agenttools"
+	knowledgeMarkdown "mycode/internal/knowledge/markdown"
+	knowledgePipeline "mycode/internal/knowledge/pipeline"
+	knowledgeStore "mycode/internal/knowledge/store"
 	"mycode/internal/mcp"
 	"mycode/internal/model"
 	"mycode/internal/prompt"
 	"mycode/internal/tools"
 	"mycode/internal/ui/session"
-	"mycode/internal/workflow"
 )
 
 func main() {
@@ -43,9 +48,33 @@ func run(ctx context.Context, argv []string) error {
 
 	runtime, runtimeErr := config.LoadRuntime(cwd)
 	toolRegistry := tools.Builtins(cwd, nil)
+	knowledgeRoot := filepath.Join(cwd, knowledgeMarkdown.KnowledgeDirectory)
+	knowledgeBackend, err := knowledgeStore.NewMarkdownKnowledgeStore(knowledgeRoot)
+	if err != nil {
+		return fmt.Errorf("open knowledge store: %w", err)
+	}
 	mcpResult := mcp.CreateBackedTools(ctx, cwd, runtime.MCPServers)
-	definitions := append(toolRegistry.List(), mcpResult.Tools...)
-	toolRegistry = tools.NewRegistry(definitions, tools.Metadata{MCPServers: mcpResult.Servers}).WithDisposer(mcpResult.Dispose)
+	definitions := append(toolRegistry.List(), tools.KnowledgeReadTools(knowledgeBackend)...)
+	if runtimeErr == nil {
+		semanticModel, err := model.NewFromRuntime(runtime, tools.NewRegistry(nil, tools.Metadata{}))
+		if err != nil {
+			_ = mcpResult.Dispose(ctx)
+			_ = knowledgeBackend.Close()
+			return err
+		}
+		assimilation, err := knowledgePipeline.NewKnowledgeAssimilation(knowledgeRoot, semanticModel, knowledgeBackend)
+		if err != nil {
+			_ = mcpResult.Dispose(ctx)
+			_ = knowledgeBackend.Close()
+			return fmt.Errorf("construct knowledge assimilation: %w", err)
+		}
+		workspace := &knowledgePipeline.ProposalWorkspace{}
+		definitions = append(definitions, knowledgeAgentTools.KnowledgeAssimilationTools(assimilation, workspace)...)
+	}
+	definitions = append(definitions, mcpResult.Tools...)
+	toolRegistry = tools.NewRegistry(definitions, tools.Metadata{MCPServers: mcpResult.Servers}).WithDisposer(func(disposeCtx context.Context) error {
+		return errors.Join(mcpResult.Dispose(disposeCtx), knowledgeBackend.Close())
+	})
 	defer func() {
 		_ = toolRegistry.Dispose(ctx)
 	}()
@@ -59,7 +88,6 @@ func run(ctx context.Context, argv []string) error {
 	})
 
 	var adapter message.Model
-	var routerAdapter message.Model
 	if runtimeErr != nil {
 		adapter = model.ErrorModel{Err: runtimeErr}
 	} else {
@@ -67,28 +95,7 @@ func run(ctx context.Context, argv []string) error {
 		if err != nil {
 			return err
 		}
-		routerRuntime := runtime
-		if routerRuntime.RouterModel != "" {
-			routerRuntime.Model = routerRuntime.RouterModel
-		}
-		if routerRuntime.MaxOutputTokens == 0 || routerRuntime.MaxOutputTokens > 256 {
-			routerRuntime.MaxOutputTokens = 256
-		}
-		routerAdapter, err = model.NewFromRuntime(routerRuntime, tools.NewRegistry(nil, tools.Metadata{}))
-		if err != nil {
-			return err
-		}
 	}
-	coordinator := workflow.NewCoordinator(
-		workflow.NewRouter(routerAdapter),
-		workflow.AssistantHandler{
-			Model:      adapter,
-			Tools:      toolRegistry,
-			CWD:        cwd,
-			Permission: pm,
-		},
-		workflow.UnavailableProcessingHandler{},
-	)
 
 	store := session.Store{Dir: config.SessionsDir()}
 	sessionID := startup.ResumeID
@@ -106,16 +113,15 @@ func run(ctx context.Context, argv []string) error {
 	}
 
 	app := session.New(session.Args{
-		CWD:         cwd,
-		Tools:       toolRegistry,
-		Model:       adapter,
-		Runtime:     runtimePtr(runtime, runtimeErr),
-		Messages:    messages,
-		Permission:  pm,
-		History:     session.History{Path: config.HistoryPath()},
-		Store:       store,
-		SessionID:   sessionID,
-		Coordinator: coordinator,
+		CWD:        cwd,
+		Tools:      toolRegistry,
+		Model:      adapter,
+		Runtime:    runtimePtr(runtime, runtimeErr),
+		Messages:   messages,
+		Permission: pm,
+		History:    session.History{Path: config.HistoryPath()},
+		Store:      store,
+		SessionID:  sessionID,
 	})
 	if isTerminal(os.Stdin) && isTerminal(os.Stdout) {
 		return app.RunTUI(ctx)

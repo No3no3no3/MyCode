@@ -35,6 +35,7 @@ func TestParseStartupArgsResume(t *testing.T) {
 
 func TestRunWithoutRuntimeConfigUsesErrorModel(t *testing.T) {
 	home := t.TempDir()
+	t.Chdir(home)
 	t.Setenv("HOME", home)
 	t.Setenv("MYCODE_PROVIDER", "")
 	t.Setenv("MYCODE_MODEL", "")
@@ -75,5 +76,52 @@ func TestRunWithoutRuntimeConfigUsesErrorModel(t *testing.T) {
 	got := out.String()
 	if !strings.Contains(got, "MyCode Go") || !strings.Contains(got, "model: not-configured") || !strings.Contains(got, "请求失败: No model configured") {
 		t.Fatalf("unexpected no-config behavior:\n%s", got)
+	}
+}
+
+func TestRunRegistersKnowledgeToolsForAgent(t *testing.T) {
+	home := t.TempDir()
+	t.Chdir(home)
+	t.Setenv("HOME", home)
+	t.Setenv("MYCODE_PROVIDER", "openai")
+	t.Setenv("MYCODE_MODEL", "gpt-test")
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+
+	stdin := os.Stdin
+	stdout := os.Stdout
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := write.WriteString("/tools\n/exit\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = write.Close()
+	outRead, outWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdin = read
+	os.Stdout = outWrite
+	defer func() {
+		os.Stdin = stdin
+		os.Stdout = stdout
+	}()
+
+	if err := run(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = outWrite.Close()
+	var out bytes.Buffer
+	_, _ = io.Copy(&out, outRead)
+	for _, name := range []string{
+		"search_knowledge", "read_project", "read_unit",
+		"plan_knowledge_proposal", "revise_knowledge_proposal", "commit_knowledge_proposal",
+	} {
+		if !strings.Contains(out.String(), name+":") {
+			t.Fatalf("registered tools missing %q:\n%s", name, out.String())
+		}
 	}
 }

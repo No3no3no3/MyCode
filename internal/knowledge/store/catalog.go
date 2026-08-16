@@ -1,4 +1,4 @@
-package pipeline
+package store
 
 import (
 	"crypto/sha256"
@@ -7,58 +7,9 @@ import (
 	"strings"
 )
 
-type KnowledgeCatalog struct {
-	Topics   []TopicCatalogEntry   `json:"topics"`
-	Projects []ProjectCatalogEntry `json:"projects"`
-	Inbox    []InboxCatalogEntry   `json:"inbox"`
-}
-
-type TopicCatalogEntry struct {
-	FilePath         string          `json:"file_path"`
-	TopicTitle       string          `json:"topic_title"`
-	Categories       []CategoryEntry `json:"categories"`
-	ContentRevision  string          `json:"-"`
-	ResolverRevision string          `json:"-"`
-}
-
-type CategoryEntry struct {
-	Title string      `json:"title"`
-	Units []UnitEntry `json:"units"`
-}
-
-type UnitEntry struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-}
-
-type ProjectCatalogEntry struct {
-	ID               string      `json:"id"`
-	FilePath         string      `json:"file_path"`
-	ProjectTitle     string      `json:"project_title"`
-	Units            []UnitEntry `json:"units"`
-	ContentRevision  string      `json:"-"`
-	ResolverRevision string      `json:"-"`
-}
-
-type InboxCatalogEntry struct {
-	FilePath        string `json:"file_path"`
-	Title           string `json:"title"`
-	ContentRevision string `json:"-"`
-}
-
-type ExistingUnitRef struct {
-	ID               string `json:"id"`
-	FilePath         string `json:"file_path"`
-	TopicTitle       string `json:"topic_title"`
-	Category         string `json:"category"`
-	UnitTitle        string `json:"unit_title"`
-	ContentRevision  string `json:"content_revision"`
-	ResolverRevision string `json:"resolver_revision"`
-}
-
-// ScanKnowledgeCatalog is the explicit full-rebuild path. Normal pipeline runs
-// use OpenKnowledgeIndex, which reads unchanged identities from catalog-v1.json
-// and reparses only added or modified Markdown files.
+// ScanKnowledgeCatalog is the explicit full-rebuild path. Normal callers use
+// OpenKnowledgeIndex, which reads unchanged identities from catalog-v1.json and
+// reparses only added or modified Markdown files.
 func ScanKnowledgeCatalog(root string) (KnowledgeCatalog, error) {
 	index, err := rebuildKnowledgeIndexCache(root)
 	if err != nil {
@@ -351,11 +302,15 @@ func markdownFence(line string) (byte, int, bool) {
 }
 
 func stableCatalogUnitID(filePath, category, title string) string {
-	digest := sha256.Sum256([]byte(strings.ToLower(filePath) + "\x00" + normalizeStructurerContent(category) + "\x00" + normalizeStructurerContent(title)))
+	digest := sha256.Sum256([]byte(strings.ToLower(filePath) + "\x00" + normalizeKnowledgeIdentity(category) + "\x00" + normalizeKnowledgeIdentity(title)))
 	return "catalog-unit-" + hex.EncodeToString(digest[:8])
 }
 
 func stableCatalogProjectID(filePath, title string) string {
-	digest := sha256.Sum256([]byte(strings.ToLower(filePath) + "\x00" + normalizeStructurerContent(title)))
+	digest := sha256.Sum256([]byte(strings.ToLower(filePath) + "\x00" + normalizeKnowledgeIdentity(title)))
 	return "catalog-project-" + hex.EncodeToString(digest[:8])
+}
+
+func normalizeKnowledgeIdentity(value string) string {
+	return strings.ToLower(strings.Join(strings.Fields(value), " "))
 }

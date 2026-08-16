@@ -34,62 +34,6 @@ func (d Destination) Validate() error {
 	return nil
 }
 
-type DecisionStatus string
-
-const (
-	DecisionActive     DecisionStatus = "active"
-	DecisionSuperseded DecisionStatus = "superseded"
-	DecisionRejected   DecisionStatus = "rejected"
-	DecisionRevoked    DecisionStatus = "revoked"
-)
-
-type Decision struct {
-	Content string         `json:"content"`
-	Reason  string         `json:"reason,omitempty"`
-	Status  DecisionStatus `json:"status"`
-}
-
-func (d Decision) Validate() error {
-	if strings.TrimSpace(d.Content) == "" {
-		return fmt.Errorf("decision content is required")
-	}
-	if d.Reason != "" && strings.TrimSpace(d.Reason) == "" {
-		return fmt.Errorf("decision reason must not be blank")
-	}
-	switch d.Status {
-	case DecisionActive, DecisionSuperseded, DecisionRejected, DecisionRevoked:
-	default:
-		return fmt.Errorf("unsupported decision status %q", d.Status)
-	}
-	return nil
-}
-
-type TaskStatus string
-
-const (
-	TaskTodo       TaskStatus = "todo"
-	TaskInProgress TaskStatus = "in_progress"
-	TaskCompleted  TaskStatus = "completed"
-	TaskCancelled  TaskStatus = "cancelled"
-)
-
-type Task struct {
-	Content string     `json:"content"`
-	Status  TaskStatus `json:"status"`
-}
-
-func (t Task) Validate() error {
-	if strings.TrimSpace(t.Content) == "" {
-		return fmt.Errorf("task content is required")
-	}
-	switch t.Status {
-	case TaskTodo, TaskInProgress, TaskCompleted, TaskCancelled:
-	default:
-		return fmt.Errorf("unsupported task status %q", t.Status)
-	}
-	return nil
-}
-
 func validateUnitTitle(value string) error {
 	if strings.TrimSpace(value) == "" {
 		return fmt.Errorf("unit title is required")

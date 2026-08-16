@@ -13,25 +13,6 @@ import (
 
 const ProjectStateSynthesizerVersion = "project-state-synthesizer-v4"
 
-type ProjectKnowledge struct {
-	UnitTitle    string `json:"unit_title"`
-	BodyMarkdown string `json:"body_markdown"`
-}
-
-type ProjectProgress struct {
-	Content string `json:"content"`
-}
-
-type ProjectState struct {
-	Overview    string             `json:"overview"`
-	Knowledge   []ProjectKnowledge `json:"knowledge"`
-	Decisions   []Decision         `json:"decisions"`
-	Tasks       []Task             `json:"tasks"`
-	Progress    []ProjectProgress  `json:"progress"`
-	Questions   []string           `json:"questions"`
-	UsedItemIDs []string           `json:"used_item_ids"`
-}
-
 func emptyProjectState() ProjectState {
 	return ProjectState{Knowledge: []ProjectKnowledge{}, Decisions: []Decision{}, Tasks: []Task{}, Progress: []ProjectProgress{}, Questions: []string{}, UsedItemIDs: []string{}}
 }

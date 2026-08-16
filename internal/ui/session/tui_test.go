@@ -173,7 +173,7 @@ func TestTUIPlainInputAddsProgressAndToolEntries(t *testing.T) {
 	}
 }
 
-func TestTUIRoutesConversationProcessingWithoutCallingAssistant(t *testing.T) {
+func TestTUISendsConversationRequestToAgent(t *testing.T) {
 	model := &countingAssistantModel{}
 	s := New(Args{
 		CWD:      t.TempDir(),
@@ -187,12 +187,12 @@ func TestTUIRoutesConversationProcessingWithoutCallingAssistant(t *testing.T) {
 	if _, err := s.handleTUIEvent(context.Background(), &state, tui.InputEvent{Kind: tui.EventKey, Name: tui.KeyReturn}); err != nil {
 		t.Fatal(err)
 	}
-	if model.calls != 0 {
-		t.Fatalf("processing route should not call assistant model, got %d calls", model.calls)
+	if model.calls != 1 {
+		t.Fatalf("conversation request should call agent model once, got %d calls", model.calls)
 	}
 	found := false
 	for _, entry := range state.transcript {
-		if entry.kind == "assistant" && strings.Contains(entry.body, "Conversation Processing 尚未实现") {
+		if entry.kind == "assistant" && strings.Contains(entry.body, "assistant") {
 			found = true
 		}
 	}

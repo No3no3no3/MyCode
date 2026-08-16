@@ -143,7 +143,7 @@ func TestUnitResolverBypassesModelForProjectFragments(t *testing.T) {
 }
 
 func resolverExistingUnitFixture() (ExistingUnitRef, KnowledgeCatalog) {
-	existing := ExistingUnitRef{ID: stableCatalogUnitID("topics/mysql.md", "索引", "联合索引"), FilePath: "topics/mysql.md", TopicTitle: "MySQL", Category: "索引", UnitTitle: "联合索引"}
+	existing := ExistingUnitRef{ID: "catalog-unit-test", FilePath: "topics/mysql.md", TopicTitle: "MySQL", Category: "索引", UnitTitle: "联合索引"}
 	catalog := KnowledgeCatalog{Topics: []TopicCatalogEntry{{FilePath: existing.FilePath, TopicTitle: existing.TopicTitle, Categories: []CategoryEntry{{Title: existing.Category, Units: []UnitEntry{{ID: existing.ID, Title: existing.UnitTitle}}}}}}, Projects: []ProjectCatalogEntry{}, Inbox: []InboxCatalogEntry{}}
 	return existing, catalog
 }

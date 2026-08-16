@@ -12,14 +12,6 @@ import (
 
 const ProjectResolverVersion = "project-resolver-v1"
 
-type ExistingProjectRef struct {
-	ID               string `json:"id"`
-	FilePath         string `json:"file_path"`
-	ProjectTitle     string `json:"project_title"`
-	ContentRevision  string `json:"content_revision"`
-	ResolverRevision string `json:"resolver_revision"`
-}
-
 // ProjectGroup is one real project resolved from one or more locally named
 // Project fragments. Fragment destinations may be aliases of the canonical
 // project title.

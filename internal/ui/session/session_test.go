@@ -92,7 +92,7 @@ func TestRunOncePersistsAgentMessages(t *testing.T) {
 	}
 }
 
-func TestRunOnceRoutesConversationProcessingWithoutCallingAssistant(t *testing.T) {
+func TestRunOnceSendsConversationRequestToAgent(t *testing.T) {
 	var out bytes.Buffer
 	model := &countingAssistantModel{}
 	s := New(Args{
@@ -106,10 +106,10 @@ func TestRunOnceRoutesConversationProcessingWithoutCallingAssistant(t *testing.T
 	if err := s.RunOnce(context.Background(), "把今天 Codex 的对话整理一下。"); err != nil {
 		t.Fatal(err)
 	}
-	if model.calls != 0 {
-		t.Fatalf("processing route should not call assistant model, got %d calls", model.calls)
+	if model.calls != 1 {
+		t.Fatalf("conversation request should call agent model once, got %d calls", model.calls)
 	}
-	if !strings.Contains(out.String(), "Conversation Processing 尚未实现") {
+	if !strings.Contains(out.String(), "assistant") {
 		t.Fatalf("unexpected processing output: %q", out.String())
 	}
 }

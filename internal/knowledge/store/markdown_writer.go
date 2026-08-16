@@ -1,4 +1,4 @@
-package pipeline
+package store
 
 import (
 	"errors"
@@ -49,79 +49,8 @@ func NewMarkdownWriter(root string) (*MarkdownWriter, error) {
 
 func (w *MarkdownWriter) Version() string { return MarkdownWriterVersion }
 
-func BuildTopicChangeSet(group UnitGroup, draft TopicUnitDraft) (MarkdownChangeSet, error) {
-	if err := group.Validate(); err != nil {
-		return MarkdownChangeSet{}, err
-	}
-	if group.Destination.Type != DestinationTopic {
-		return MarkdownChangeSet{}, fmt.Errorf("topic change requires a topic unit")
-	}
-	if err := validateTopicDraftForWrite(draft); err != nil {
-		return MarkdownChangeSet{}, err
-	}
-	filePath := ""
-	if group.ExistingUnit != nil {
-		filePath = group.ExistingUnit.FilePath
-	} else {
-		var err error
-		filePath, err = knowledge.BuildNoteRelativePath(knowledge.NoteTopic, group.Destination.Name)
-		if err != nil {
-			return MarkdownChangeSet{}, err
-		}
-	}
-	return MarkdownChangeSet{FilePath: filePath, Changes: []MarkdownChange{{Kind: ChangeTopicUnit, DocumentTitle: group.Destination.Name, Category: group.Category, UnitTitle: group.UnitTitle, BodyMarkdown: strings.TrimSpace(draft.BodyMarkdown)}}}, nil
-}
-
-func BuildProjectChangeSet(destination Destination, existing *ExistingProjectRef, state ProjectState) (MarkdownChangeSet, error) {
-	if err := destination.Validate(); err != nil {
-		return MarkdownChangeSet{}, err
-	}
-	if destination.Type != DestinationProject {
-		return MarkdownChangeSet{}, fmt.Errorf("project change requires a project destination")
-	}
-	if err := validateProjectStateForWrite(state); err != nil {
-		return MarkdownChangeSet{}, err
-	}
-	filePath := ""
-	title := destination.Name
-	if existing != nil {
-		if strings.TrimSpace(existing.ID) == "" || strings.TrimSpace(existing.FilePath) == "" || strings.TrimSpace(existing.ProjectTitle) == "" {
-			return MarkdownChangeSet{}, fmt.Errorf("existing project identity is incomplete")
-		}
-		if destination.Name != existing.ProjectTitle {
-			return MarkdownChangeSet{}, fmt.Errorf("project destination does not match existing project identity")
-		}
-		filePath, title = existing.FilePath, existing.ProjectTitle
-	}
-	if filePath == "" {
-		var err error
-		filePath, err = knowledge.BuildNoteRelativePath(knowledge.NoteProject, destination.Name)
-		if err != nil {
-			return MarkdownChangeSet{}, err
-		}
-	}
-	copyState := state
-	return MarkdownChangeSet{FilePath: filePath, Changes: []MarkdownChange{{Kind: ChangeProjectState, DocumentTitle: title, ProjectState: &copyState}}}, nil
-}
-
-func BuildInboxChangeSet(group UnitGroup) (MarkdownChangeSet, error) {
-	if err := group.Validate(); err != nil {
-		return MarkdownChangeSet{}, err
-	}
-	if group.Destination.Type != DestinationInbox {
-		return MarkdownChangeSet{}, fmt.Errorf("inbox change requires an inbox unit")
-	}
-	filePath, err := knowledge.BuildNoteRelativePath(knowledge.NoteInbox, group.Destination.Name)
-	if err != nil {
-		return MarkdownChangeSet{}, err
-	}
-	body := renderInboxUnitBody(group.Fragments)
-	return MarkdownChangeSet{FilePath: filePath, Changes: []MarkdownChange{{Kind: ChangeInboxUnit, DocumentTitle: group.Destination.Name, Category: "待整理", UnitTitle: group.UnitTitle, BodyMarkdown: body}}}, nil
-}
-
-// Apply stages and validates every file before replacing any target. Model
-// failures therefore happen before this boundary, and malformed Markdown never
-// replaces a valid note.
+// Apply stages and validates every file before replacing any target, so
+// malformed Markdown never replaces a valid note.
 func (w *MarkdownWriter) Apply(changeSets []MarkdownChangeSet) error {
 	if w == nil {
 		return fmt.Errorf("markdown writer is required")
@@ -248,7 +177,7 @@ func mergeMarkdownChangeSets(changeSets []MarkdownChangeSet) (map[string]Markdow
 			return nil, nil, fmt.Errorf("change_sets[%d] has a conflicting base revision for %q", setIndex, set.FilePath)
 		}
 		for changeIndex, change := range set.Changes {
-			key := set.FilePath + "\x00" + string(change.Kind) + "\x00" + normalizeStructurerContent(change.Category) + "\x00" + normalizeStructurerContent(change.UnitTitle)
+			key := set.FilePath + "\x00" + string(change.Kind) + "\x00" + normalizeKnowledgeIdentity(change.Category) + "\x00" + normalizeKnowledgeIdentity(change.UnitTitle)
 			if change.Kind == ChangeProjectState {
 				key = set.FilePath + "\x00project"
 			}
@@ -321,13 +250,13 @@ func replaceTopicUnitBody(existing, topicTitle, category, unitTitle, body string
 	if len(headings) == 0 || headings[0].level != 1 {
 		return "", fmt.Errorf("existing topic has no leading H1")
 	}
-	if normalizeStructurerContent(headings[0].title) != normalizeStructurerContent(topicTitle) {
+	if normalizeKnowledgeIdentity(headings[0].title) != normalizeKnowledgeIdentity(topicTitle) {
 		return "", fmt.Errorf("existing H1 %q does not match topic %q", headings[0].title, topicTitle)
 	}
 	categoryHeading := -1
 	categoryEnd := len(lines)
 	for index, heading := range headings {
-		if heading.level == 2 && normalizeStructurerContent(heading.title) == normalizeStructurerContent(category) {
+		if heading.level == 2 && normalizeKnowledgeIdentity(heading.title) == normalizeKnowledgeIdentity(category) {
 			if categoryHeading >= 0 {
 				return "", fmt.Errorf("duplicate H2 category %q", category)
 			}
@@ -347,7 +276,7 @@ func replaceTopicUnitBody(existing, topicTitle, category, unitTitle, body string
 	unitHeading := -1
 	unitEnd := categoryEnd
 	for index, heading := range headings {
-		if heading.line <= categoryHeading || heading.line >= categoryEnd || heading.level != 3 || normalizeStructurerContent(heading.title) != normalizeStructurerContent(unitTitle) {
+		if heading.line <= categoryHeading || heading.line >= categoryEnd || heading.level != 3 || normalizeKnowledgeIdentity(heading.title) != normalizeKnowledgeIdentity(unitTitle) {
 			continue
 		}
 		if unitHeading >= 0 {
@@ -381,63 +310,11 @@ func replaceTopicUnitBody(existing, topicTitle, category, unitTitle, body string
 	return strings.TrimRight(strings.Join(result, "\n"), "\n") + "\n", nil
 }
 
-func renderInboxUnitBody(fragments []UnitFragment) string {
-	var output strings.Builder
-	seen := make(map[string]struct{})
-	write := func(heading string, values []string) {
-		items := make([]string, 0, len(values))
-		for _, value := range values {
-			key := normalizeStructurerContent(value)
-			if key == "" {
-				continue
-			}
-			if _, duplicate := seen[heading+"\x00"+key]; duplicate {
-				continue
-			}
-			seen[heading+"\x00"+key] = struct{}{}
-			items = append(items, strings.TrimSpace(value))
-		}
-		if len(items) == 0 {
-			return
-		}
-		output.WriteString("#### " + heading + "\n\n")
-		for _, item := range items {
-			output.WriteString("- " + item + "\n")
-		}
-		output.WriteByte('\n')
-	}
-	knowledgeItems, decisionItems := []string{}, []string{}
-	taskItems, progressItems, questionItems := []string{}, []string{}, []string{}
-	for _, fragment := range fragments {
-		for _, item := range fragment.Knowledge {
-			knowledgeItems = append(knowledgeItems, item.Content)
-		}
-		for _, item := range fragment.Decisions {
-			decisionItems = append(decisionItems, "["+string(item.Status)+"] "+item.Content)
-		}
-		for _, item := range fragment.Tasks {
-			taskItems = append(taskItems, "["+string(item.Status)+"] "+item.Content)
-		}
-		for _, item := range fragment.Progress {
-			progressItems = append(progressItems, item.Content)
-		}
-		for _, item := range fragment.Questions {
-			questionItems = append(questionItems, item.Content)
-		}
-	}
-	write("知识", knowledgeItems)
-	write("决定", decisionItems)
-	write("任务", taskItems)
-	write("进度", progressItems)
-	write("问题", questionItems)
-	return strings.TrimSpace(output.String())
-}
-
 func renderProjectMarkdown(title string, state ProjectState) (string, error) {
 	if strings.TrimSpace(title) == "" || strings.ContainsAny(title, "\r\n") {
 		return "", fmt.Errorf("project title must be a non-empty single line")
 	}
-	if err := validateProjectStateForWrite(state); err != nil {
+	if err := ValidateProjectStateForWrite(state); err != nil {
 		return "", err
 	}
 	var output strings.Builder
@@ -468,17 +345,7 @@ func renderProjectMarkdown(title string, state ProjectState) (string, error) {
 	return strings.TrimRight(output.String(), "\n") + "\n", nil
 }
 
-func validateTopicDraftForWrite(draft TopicUnitDraft) error {
-	if strings.TrimSpace(draft.BodyMarkdown) == "" {
-		return fmt.Errorf("topic draft body is required")
-	}
-	if len(scanMarkdownHeadings(strings.Split(strings.ReplaceAll(draft.BodyMarkdown, "\r\n", "\n"), "\n"))) > 0 {
-		return fmt.Errorf("topic draft body must not contain H1, H2, or H3")
-	}
-	return nil
-}
-
-func validateProjectStateForWrite(state ProjectState) error {
+func ValidateProjectStateForWrite(state ProjectState) error {
 	if strings.TrimSpace(state.Overview) == "" {
 		return fmt.Errorf("project overview is required")
 	}
@@ -496,7 +363,7 @@ func validateProjectStateForWrite(state ProjectState) error {
 		if len(scanMarkdownHeadings(strings.Split(item.BodyMarkdown, "\n"))) > 0 {
 			return fmt.Errorf("knowledge[%d] body escapes H3", index)
 		}
-		key := normalizeStructurerContent(item.UnitTitle)
+		key := normalizeKnowledgeIdentity(item.UnitTitle)
 		if _, duplicate := seen[key]; duplicate {
 			return fmt.Errorf("knowledge[%d] duplicates unit", index)
 		}
@@ -541,11 +408,11 @@ func validateChangedMarkdown(set MarkdownChangeSet, content string) error {
 		case ChangeTopicUnit, ChangeInboxUnit:
 			found := false
 			for _, category := range parsed.categories {
-				if normalizeStructurerContent(category.Title) != normalizeStructurerContent(change.Category) {
+				if normalizeKnowledgeIdentity(category.Title) != normalizeKnowledgeIdentity(change.Category) {
 					continue
 				}
 				for _, unit := range category.Units {
-					if normalizeStructurerContent(unit.Title) == normalizeStructurerContent(change.UnitTitle) && strings.TrimSpace(parsed.unitBodies[unit.ID]) == strings.TrimSpace(change.BodyMarkdown) {
+					if normalizeKnowledgeIdentity(unit.Title) == normalizeKnowledgeIdentity(change.UnitTitle) && strings.TrimSpace(parsed.unitBodies[unit.ID]) == strings.TrimSpace(change.BodyMarkdown) {
 						found = true
 					}
 				}

@@ -18,10 +18,7 @@ import (
 	knowledgepipeline "mycode/internal/knowledge/pipeline"
 	"mycode/internal/model"
 	"mycode/internal/tools"
-	"mycode/internal/workflow"
 )
-
-const input = "帮我整理下今天codex的对话"
 
 var conversationDate = flag.String("date", "", "conversation date in Asia/Shanghai (YYYY-MM-DD); defaults to today")
 
@@ -64,17 +61,6 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("construct runtime model: %w", err)
 	}
 
-	decision, err := workflow.NewRouter(runtimeModel).Route(ctx, workflow.Request{Input: input})
-	if err != nil {
-		return fmt.Errorf("route input: %w", err)
-	}
-	if err := printStage("Route", map[string]any{"input": input, "decision": decision}); err != nil {
-		return err
-	}
-	if decision.Workflow != workflow.ConversationProcessing {
-		return fmt.Errorf("input was routed to %q", decision.Workflow)
-	}
-
 	client, err := codex.NewAppServerClient(ctx)
 	if err != nil {
 		return fmt.Errorf("start Codex App Server: %w", err)
@@ -114,6 +100,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("construct knowledge pipeline: %w", err)
 	}
+	defer pipeline.Close()
 	result, err := pipeline.Run(ctx, conversations)
 	if err != nil {
 		return fmt.Errorf("run knowledge pipeline: %w", err)

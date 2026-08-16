@@ -8,27 +8,26 @@ import (
 	"os"
 	"strings"
 
+	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/core/message"
 	"mycode/internal/core/permissions"
 	"mycode/internal/tools"
 	"mycode/internal/ui/commands"
-	"mycode/internal/workflow"
 )
 
 type Args struct {
-	CWD         string
-	Tools       *tools.Registry
-	Model       message.Model
-	Runtime     *config.Runtime
-	Messages    []message.Message
-	Permission  tools.PermissionManager
-	History     History
-	Store       Store
-	SessionID   string
-	Coordinator *workflow.Coordinator
-	In          io.Reader
-	Out         io.Writer
+	CWD        string
+	Tools      *tools.Registry
+	Model      message.Model
+	Runtime    *config.Runtime
+	Messages   []message.Message
+	Permission tools.PermissionManager
+	History    History
+	Store      Store
+	SessionID  string
+	In         io.Reader
+	Out        io.Writer
 }
 
 type Session struct {
@@ -42,19 +41,14 @@ func New(args Args) *Session {
 	if args.Out == nil {
 		args.Out = os.Stdout
 	}
-	if args.Coordinator == nil {
-		args.Coordinator = workflow.NewCoordinator(
-			workflow.NewRouter(nil),
-			workflow.AssistantHandler{
-				Model:      args.Model,
-				Tools:      args.Tools,
-				CWD:        args.CWD,
-				Permission: args.Permission,
-			},
-			workflow.UnavailableProcessingHandler{},
-		)
-	}
 	return &Session{args: args}
+}
+
+type agentEvents struct {
+	OnProgressMessage func(string)
+	OnToolStart       func(string, any)
+	OnToolResult      func(string, string, bool)
+	OnAssistant       func(string)
 }
 
 func (s *Session) Run(ctx context.Context) error {
@@ -170,9 +164,6 @@ func (s *Session) RunOnce(ctx context.Context, input string) error {
 		}
 		fmt.Fprintln(s.args.Out, "provider: "+s.args.Runtime.Provider)
 		fmt.Fprintln(s.args.Out, "model: "+s.args.Runtime.Model)
-		if s.args.Runtime.RouterModel != "" {
-			fmt.Fprintln(s.args.Out, "router model: "+s.args.Runtime.RouterModel)
-		}
 		fmt.Fprintln(s.args.Out, "baseUrl: "+s.args.Runtime.BaseURL)
 		auth := "API_KEY"
 		if s.args.Runtime.AuthToken != "" {
@@ -247,7 +238,7 @@ func (s *Session) RunOnce(ctx context.Context, input string) error {
 		return nil
 	}
 
-	result, err := s.executeWorkflow(ctx, input, workflow.Events{
+	messages, err := s.executeAgent(ctx, input, agentEvents{
 		OnProgressMessage: func(content string) {
 			fmt.Fprintln(s.args.Out, "progress: "+content)
 		},
@@ -256,7 +247,6 @@ func (s *Session) RunOnce(ctx context.Context, input string) error {
 		},
 	})
 	if err != nil {
-		messages := result.Messages
 		if len(messages) == 0 {
 			messages = append(s.args.Messages, message.UserMessage(input))
 		}
@@ -268,24 +258,33 @@ func (s *Session) RunOnce(ctx context.Context, input string) error {
 		fmt.Fprintln(s.args.Out, content)
 		return nil
 	}
-	s.args.Messages = result.Messages
+	s.args.Messages = messages
 	if err := s.persistMessages(); err != nil {
 		return err
 	}
-	for i := len(result.Messages) - 1; i >= 0; i-- {
-		if result.Messages[i].Role == message.RoleAssistant {
-			fmt.Fprintln(s.args.Out, result.Messages[i].Content)
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == message.RoleAssistant {
+			fmt.Fprintln(s.args.Out, messages[i].Content)
 			break
 		}
 	}
 	return nil
 }
 
-func (s *Session) executeWorkflow(ctx context.Context, input string, events workflow.Events) (workflow.Result, error) {
-	return s.args.Coordinator.Handle(ctx, workflow.Request{
-		Input:    input,
-		Messages: s.args.Messages,
-	}, events)
+func (s *Session) executeAgent(ctx context.Context, input string, events agentEvents) ([]message.Message, error) {
+	messages := append([]message.Message(nil), s.args.Messages...)
+	messages = append(messages, message.UserMessage(input))
+	return agent.RunTurn(ctx, agent.Args{
+		Model:             s.args.Model,
+		Tools:             s.args.Tools,
+		Messages:          messages,
+		CWD:               s.args.CWD,
+		Permission:        s.args.Permission,
+		OnProgressMessage: events.OnProgressMessage,
+		OnToolStart:       events.OnToolStart,
+		OnToolResult:      events.OnToolResult,
+		OnAssistant:       events.OnAssistant,
+	})
 }
 
 func (s *Session) persistMessages() error {

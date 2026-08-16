@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"mycode/internal/core/message"
+	knowledgeStore "mycode/internal/knowledge/store"
 )
 
 type KnowledgePipeline struct {
@@ -20,8 +19,26 @@ type KnowledgePipeline struct {
 	stateResolver   *ProjectStateResolver
 	topic           *TopicUnitComposer
 	project         *ProjectStateSynthesizer
-	writer          *MarkdownWriter
+	reviser         *ProposalReviser
+	store           knowledgeStore.KnowledgeStore
+	closeStore      func() error
 }
+
+type KnowledgeProposal struct {
+	ChangeSets []MarkdownChangeSet `json:"change_sets"`
+}
+
+type CommitResult struct {
+	ChangedFiles []string `json:"changed_files"`
+}
+
+type KnowledgeAssimilation interface {
+	Plan(context.Context, []UnifiedConversation) (KnowledgeProposal, error)
+	Revise(context.Context, KnowledgeProposal, string) (KnowledgeProposal, error)
+	Commit(context.Context, KnowledgeProposal) (CommitResult, error)
+}
+
+var _ KnowledgeAssimilation = (*KnowledgePipeline)(nil)
 
 type KnowledgePipelineResult struct {
 	Fragments           []UnitFragment      `json:"fragments"`
@@ -35,6 +52,30 @@ type KnowledgePipelineResult struct {
 }
 
 func NewKnowledgePipeline(root string, generator message.StructuredGenerator) (*KnowledgePipeline, error) {
+	backend, err := knowledgeStore.NewMarkdownKnowledgeStore(root)
+	if err != nil {
+		return nil, err
+	}
+	pipeline, err := newKnowledgePipeline(root, generator, backend)
+	if err != nil {
+		_ = backend.Close()
+		return nil, err
+	}
+	pipeline.closeStore = backend.Close
+	return pipeline, nil
+}
+
+func NewKnowledgeAssimilation(root string, generator message.StructuredGenerator, backend knowledgeStore.KnowledgeStore) (*KnowledgePipeline, error) {
+	return newKnowledgePipeline(root, generator, backend)
+}
+
+func newKnowledgePipeline(root string, generator message.StructuredGenerator, backend knowledgeStore.KnowledgeStore) (*KnowledgePipeline, error) {
+	if strings.TrimSpace(root) == "" {
+		return nil, fmt.Errorf("knowledge root is required")
+	}
+	if backend == nil {
+		return nil, fmt.Errorf("knowledge store is required")
+	}
 	structurer, err := NewConversationStructurer(generator)
 	if err != nil {
 		return nil, err
@@ -59,20 +100,89 @@ func NewKnowledgePipeline(root string, generator message.StructuredGenerator) (*
 	if err != nil {
 		return nil, err
 	}
-	writer, err := NewMarkdownWriter(root)
+	reviser, err := NewProposalReviser(generator)
 	if err != nil {
 		return nil, err
 	}
 	return &KnowledgePipeline{
 		root: filepath.Clean(root), structurer: structurer, resolver: resolver, projectResolver: projectResolver,
-		stateResolver: stateResolver, topic: topic, project: project, writer: writer,
+		stateResolver: stateResolver, topic: topic, project: project, reviser: reviser, store: backend,
 	}, nil
 }
 
-// Run executes one self-contained batch. All semantic drafts are completed
-// before the writer is called; no Ledger, snapshot, or cross-batch TurnRef is
-// created.
+func (p *KnowledgePipeline) Close() error {
+	if p == nil || p.closeStore == nil {
+		return nil
+	}
+	return p.closeStore()
+}
+
+// Plan completes every semantic stage without modifying authoritative Markdown.
+func (p *KnowledgePipeline) Plan(ctx context.Context, conversations []UnifiedConversation) (KnowledgeProposal, error) {
+	result, err := p.plan(ctx, conversations)
+	if err != nil {
+		return KnowledgeProposal{}, err
+	}
+	return KnowledgeProposal{ChangeSets: result.ChangeSets}, nil
+}
+
+func (p *KnowledgePipeline) Revise(ctx context.Context, proposal KnowledgeProposal, instruction string) (KnowledgeProposal, error) {
+	if p == nil || p.reviser == nil {
+		return KnowledgeProposal{}, fmt.Errorf("knowledge assimilation is required")
+	}
+	return p.reviser.Revise(ctx, proposal, instruction)
+}
+
+func (p *KnowledgePipeline) Commit(ctx context.Context, proposal KnowledgeProposal) (CommitResult, error) {
+	if p == nil || p.store == nil {
+		return CommitResult{}, fmt.Errorf("knowledge assimilation is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return CommitResult{}, err
+	}
+	if len(proposal.ChangeSets) == 0 {
+		return CommitResult{ChangedFiles: []string{}}, nil
+	}
+	if err := p.store.Apply(ctx, proposal.ChangeSets); err != nil {
+		return CommitResult{}, err
+	}
+	changedFiles := make([]string, 0, len(proposal.ChangeSets))
+	seen := make(map[string]struct{}, len(proposal.ChangeSets))
+	for _, changeSet := range proposal.ChangeSets {
+		if _, duplicate := seen[changeSet.FilePath]; duplicate {
+			continue
+		}
+		seen[changeSet.FilePath] = struct{}{}
+		changedFiles = append(changedFiles, changeSet.FilePath)
+	}
+	return CommitResult{ChangedFiles: changedFiles}, nil
+}
+
+// Run preserves the original one-call behavior for existing callers while the
+// Agent integration moves to explicit Plan and Commit operations.
 func (p *KnowledgePipeline) Run(ctx context.Context, conversations []UnifiedConversation) (KnowledgePipelineResult, error) {
+	result, err := p.plan(ctx, conversations)
+	if err != nil {
+		return KnowledgePipelineResult{}, err
+	}
+	if len(result.ChangeSets) == 0 {
+		return result, nil
+	}
+	if _, err := p.Commit(ctx, KnowledgeProposal{ChangeSets: result.ChangeSets}); err != nil {
+		return result, fmt.Errorf("commit knowledge proposal: %w", err)
+	}
+	result.MarkdownCommitted = true
+	result.CatalogIndexUpdated = true
+	knowledgeIndex, err := OpenKnowledgeIndex(p.root)
+	if err != nil {
+		result.CatalogRepairNeeded = true
+		return result, fmt.Errorf("load committed knowledge catalog: %w", err)
+	}
+	result.Catalog = knowledgeIndex.Catalog()
+	return result, nil
+}
+
+func (p *KnowledgePipeline) plan(ctx context.Context, conversations []UnifiedConversation) (KnowledgePipelineResult, error) {
 	if p == nil {
 		return KnowledgePipelineResult{}, fmt.Errorf("knowledge pipeline is required")
 	}
@@ -189,71 +299,5 @@ func (p *KnowledgePipeline) Run(ctx context.Context, conversations []UnifiedConv
 		changeSets = append(changeSets, set)
 	}
 
-	result := KnowledgePipelineResult{Fragments: fragments, Groups: groups, ProjectGroups: projectGroups, ChangeSets: changeSets, Catalog: catalog}
-	if err := p.writer.Apply(changeSets); err != nil {
-		return KnowledgePipelineResult{}, fmt.Errorf("write Markdown changes: %w", err)
-	}
-	result.MarkdownCommitted = true
-	changedPaths := make([]string, 0, len(changeSets))
-	for _, set := range changeSets {
-		changedPaths = append(changedPaths, set.FilePath)
-	}
-	if err := knowledgeIndex.RefreshPaths(changedPaths); err != nil {
-		result.CatalogRepairNeeded = true
-		return result, fmt.Errorf("Markdown committed but catalog index update failed: %w", err)
-	}
-	result.CatalogIndexUpdated = true
-	updatedCatalog := knowledgeIndex.Catalog()
-	result.Catalog = updatedCatalog
-	if err := RebuildKnowledgeIndex(p.root, updatedCatalog); err != nil {
-		return result, fmt.Errorf("rebuild readable knowledge index: %w", err)
-	}
-	return result, nil
-}
-
-func RebuildKnowledgeIndex(root string, catalog KnowledgeCatalog) error {
-	if strings.TrimSpace(root) == "" {
-		return fmt.Errorf("knowledge root is required")
-	}
-	var output strings.Builder
-	output.WriteString("# 知识库索引\n\n## Topics\n")
-	topics := append([]TopicCatalogEntry(nil), catalog.Topics...)
-	sort.Slice(topics, func(i, j int) bool { return topics[i].TopicTitle < topics[j].TopicTitle })
-	for _, topic := range topics {
-		output.WriteString("\n- [" + topic.TopicTitle + "](" + topic.FilePath + ")\n")
-	}
-	output.WriteString("\n## Projects\n")
-	projects := append([]ProjectCatalogEntry(nil), catalog.Projects...)
-	sort.Slice(projects, func(i, j int) bool { return projects[i].ProjectTitle < projects[j].ProjectTitle })
-	for _, project := range projects {
-		output.WriteString("\n- [" + project.ProjectTitle + "](" + project.FilePath + ")\n")
-	}
-	output.WriteString("\n## Inbox\n")
-	inbox := append([]InboxCatalogEntry(nil), catalog.Inbox...)
-	sort.Slice(inbox, func(i, j int) bool { return inbox[i].Title < inbox[j].Title })
-	for _, item := range inbox {
-		output.WriteString("\n- [" + item.Title + "](" + item.FilePath + ")\n")
-	}
-
-	if err := os.MkdirAll(filepath.Clean(root), 0o755); err != nil {
-		return err
-	}
-	temporary, err := os.CreateTemp(filepath.Clean(root), ".mycode-index-*.md")
-	if err != nil {
-		return err
-	}
-	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
-	if _, err := temporary.WriteString(strings.TrimRight(output.String(), "\n") + "\n"); err != nil {
-		_ = temporary.Close()
-		return err
-	}
-	if err := temporary.Sync(); err != nil {
-		_ = temporary.Close()
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	return os.Rename(temporaryPath, filepath.Join(filepath.Clean(root), "index.md"))
+	return KnowledgePipelineResult{Fragments: fragments, Groups: groups, ProjectGroups: projectGroups, ChangeSets: changeSets, Catalog: catalog}, nil
 }
