@@ -25,10 +25,11 @@ const (
 // UnifiedConversation 是 Provider 在指定 Scope 内读取并归一化后的消息集合；
 // 它不承诺包含该会话在来源中的整段完整历史。
 type UnifiedConversation struct {
-	ID       string                `json:"id"`
-	Source   ConversationSource    `json:"source"`
-	Title    string                `json:"title"`
-	Messages []ConversationMessage `json:"messages"`
+	ID           string                `json:"id"`
+	Source       ConversationSource    `json:"source"`
+	Title        string                `json:"title"`
+	WorkspaceDir string                `json:"workspace_dir,omitempty"`
+	Messages     []ConversationMessage `json:"messages"`
 }
 
 // 单条对话消息

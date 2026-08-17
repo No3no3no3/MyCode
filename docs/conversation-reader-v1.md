@@ -18,7 +18,7 @@ type ConversationProvider interface {
 
 `ConversationScope.Window` 使用半开区间 `[Start, End)`。例如“今天”应由调用方按用户时区构造当地零点到下一天零点；Provider 只比较时间点，不自行猜测时区。
 
-`ProjectDir` 为空表示所有项目；非空时必须是绝对路径，并传给平台读取接口作为项目过滤条件。
+`ConversationScope` 只包含时间窗口。Agent 列表工具不会传项目目录，也不会自动使用 MyCode 的启动 CWD 过滤外部会话。
 
 发现候选会话时不能按创建日期筛选。一个一个月前建立、今天继续使用的会话，仍应被发现。Provider 先根据 `updated_at` / `lastModified` 找候选，再在 `Read` 中只保留时间窗内的内容。
 
@@ -32,6 +32,20 @@ type ConversationMessage struct {
     OccurredAt time.Time
 }
 ```
+
+候选会话额外保留来源提供的工作目录：
+
+```go
+type ConversationRef struct {
+    Source       ConversationSource
+    ID           string
+    Title        string
+    UpdatedAt    time.Time
+    WorkspaceDir string
+}
+```
+
+Codex 的 `WorkspaceDir` 来自 App Server 返回的 `cwd`；Claude 的 `WorkspaceDir` 来自 Agent SDK `SDKSessionInfo.cwd`。目录是帮助 Agent 选择候选的元数据，不是默认查询过滤条件。
 
 `OccurredAt` 是这条消息在来源中发生的时间；来源无法可靠提供时允许为零值。Reader 不增加 `SourceOrder`，也不在消息层重新排序。Provider 输出保持来源原始顺序，后续 Turn Builder 为完整 Turn 生成 Conversation 内稳定的 `Index`。
 
@@ -53,7 +67,7 @@ thread/read(includeTurns=true) → UnifiedConversation
 规则：
 
 - 同时读取普通与已归档任务，按 `updated_at desc` 分页。
-- `cwd` 用于可选的项目过滤。
+- 保留 App Server 返回的 `cwd` 作为 `WorkspaceDir`。
 - 排除带 `parentThreadId` 的子任务。
 - 只读取与时间窗相交且状态为 `completed` 的 Turn。
 - 用户侧只保留 `userMessage` 的文本输入。
@@ -68,9 +82,11 @@ thread/read(includeTurns=true) → UnifiedConversation
 主要数据来源是官方 Claude Agent SDK：
 
 ```text
-listSessions({ dir }) → ConversationRef
-getSessionMessages(sessionID, { dir }) → 会话正文
+listSessions() → ConversationRef
+getSessionMessages(sessionID) → 会话正文
 ```
+
+Claude Agent SDK 在不传 `dir` 时列出所有项目的会话，`getSessionMessages` 也会跨项目定位对应 Session；Reader 保留 `SDKSessionInfo.cwd` 作为 `WorkspaceDir`。
 
 SDK 的历史消息不提供每条消息的时间戳，因此 Reader 额外读取 `~/.claude/projects/**/{sessionID}.jsonl` 的外层信封，只建立 `uuid → timestamp/filter metadata` 索引。JSONL 正文不是另一套 Conversation Parser，也不会作为用户笔记保存。
 
@@ -100,7 +116,71 @@ cd internal/conversation/readers/claudecode
 npm ci
 ```
 
-调用方需要向 `NewAgentSDKClient` 提供 Node 可执行文件和 `sidecar.mjs` 的绝对路径，再与 `FileTranscriptIndex` 一起创建 Provider。最终的生命周期管理和依赖注入由上层 Knowledge Pipeline 负责，不在 Reader 内组装。
+发布包必须把 Claude Reader 资源整体放在可执行文件旁：
+
+```text
+<release-root>/mycode
+<release-root>/resources/claude/sidecar.mjs
+<release-root>/resources/claude/node_modules/
+```
+
+启动时优先从该资源目录查找 sidecar；`/usr/local/bin/mycode` 这类系统安装同时支持 `/usr/local/lib/mycode/claude/sidecar.mjs`。开发源码路径只作为 `go run` 的回退，不参与发布定位。也可用 `MYCODE_CLAUDE_SIDECAR_PATH` 显式指定 sidecar 的绝对路径。
+
+调用方将定位到的 Node 可执行文件和 `sidecar.mjs` 绝对路径传入 `NewAgentSDKClient`，再与 `FileTranscriptIndex` 一起创建 Provider。最终的生命周期管理和依赖注入由 MyCode 启动层负责，不在 Reader 内组装。
+
+## Agent 工具链
+
+Conversation Service 统一注册 Codex 和 Claude Provider。Provider 在第一次使用对应来源时懒加载，Reader 环境缺失不会阻止普通 MyCode 聊天启动。
+
+Conversation Service 的基础读取边界是一条会话，不理解 Agent 的批量选择语义：
+
+```go
+Read(ctx context.Context, key ConversationKey, window TimeWindow) (UnifiedConversation, error)
+```
+
+`ConversationSelection` 属于 Agent/Application 层。需要批量读取时，由 `LoadSelection` 保持选择顺序，逐个调用基础 `Read`。正常的 `List -> LoadSelection` 链路会复用 Service 缓存的 `ConversationRef`，不会为每个 Key 重复扫描 Provider 列表。
+
+```text
+list_ai_conversations
+  -> 输入 sources + window
+  -> 返回 source、id、title、updated_at、workspace_dir
+  -> 不返回消息正文
+
+read_ai_conversation
+  -> 输入 ConversationKey + window + page_token（第一页省略）
+  -> 每页固定最多返回 100 条原始消息
+  -> 返回 next_page_token，继续读取时原样传回
+
+summarize_ai_conversations
+  -> 输入 ConversationSelection + focus
+  -> Application 层 LoadSelection 后分窗摘要和汇总
+  -> 只向 Agent 返回压缩摘要
+
+plan_knowledge_proposal
+  -> 输入 ConversationSelection
+  -> Application 层 LoadSelection 后交给 Knowledge Assimilation.Plan
+  -> 保存 Proposal，不返回原始消息，不写入 Markdown
+```
+
+统一选择结构：
+
+```go
+type ConversationKey struct {
+    Source ConversationSource
+    ID     string
+}
+
+type ConversationSelection struct {
+    Conversations []ConversationKey
+    Window        TimeWindow
+}
+```
+
+Agent 可以根据轻量列表自动选择一个或多个 Key；标题或目录无法可靠对应用户所说项目时，应展示候选并让用户确认。
+
+`page_token` 对 Agent 完全不透明。Codex Provider 在其中保存 App Server 的 Turn cursor，并通过 `thread/turns/list` 从最新 Turn 向前读取，越过 `Window.Start` 后停止；Claude Provider 在其中保存 Agent SDK 的 message offset，并将固定 `limit` 和 offset 传给 `getSessionMessages`。两种来源共享 Conversation Service 的分页接口，但各自解释 token。
+
+Claude Agent SDK 当前会先解析本地 transcript 再应用 `limit/offset`。因此分页可以限制 sidecar 返回给 Go 和 Agent 的消息量，但不保证减少 Node 进程读取 transcript 的底层 I/O；如需解决这一层，应另行增加 JSONL 倒序读取或持久索引。
 
 ## 暂不实现
 

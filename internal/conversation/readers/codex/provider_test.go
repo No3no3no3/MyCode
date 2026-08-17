@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,8 +13,9 @@ import (
 )
 
 type fakeClient struct {
-	list func(context.Context, ListThreadsRequest) (ThreadPage, error)
-	read func(context.Context, string, bool) (Thread, error)
+	list  func(context.Context, ListThreadsRequest) (ThreadPage, error)
+	read  func(context.Context, string, bool) (Thread, error)
+	turns func(context.Context, ListTurnsRequest) (TurnPage, error)
 }
 
 func (f *fakeClient) ListThreads(ctx context.Context, request ListThreadsRequest) (ThreadPage, error) {
@@ -30,9 +32,15 @@ func (f *fakeClient) ReadThread(ctx context.Context, id string, includeTurns boo
 	return f.read(ctx, id, includeTurns)
 }
 
+func (f *fakeClient) ListTurns(ctx context.Context, request ListTurnsRequest) (TurnPage, error) {
+	if f.turns == nil {
+		return TurnPage{}, errors.New("unexpected ListTurns call")
+	}
+	return f.turns(ctx, request)
+}
+
 func TestProviderListPaginatesActiveAndArchivedThreads(t *testing.T) {
 	scope := testScope(1_000, 2_000)
-	scope.ProjectDir = "/workspace/mycode"
 	var calls []ListThreadsRequest
 	client := &fakeClient{list: func(_ context.Context, request ListThreadsRequest) (ThreadPage, error) {
 		calls = append(calls, request)
@@ -40,7 +48,7 @@ func TestProviderListPaginatesActiveAndArchivedThreads(t *testing.T) {
 		case !request.Archived && request.Cursor == "":
 			return ThreadPage{
 				Threads: []Thread{
-					{ID: "active-new", Preview: "Today work", CreatedAt: 100, UpdatedAt: 1_800},
+					{ID: "active-new", Preview: "Today work", CWD: "/workspace/mycode", CreatedAt: 100, UpdatedAt: 1_800},
 					{ID: "subagent", Preview: "Internal worker", ParentThreadID: "active-new", CreatedAt: 200, UpdatedAt: 1_700},
 				},
 				NextCursor: "active-page-2",
@@ -77,11 +85,14 @@ func TestProviderListPaginatesActiveAndArchivedThreads(t *testing.T) {
 	if refs[0].Title != "Today work" || refs[1].Title != "archived" || refs[2].Title != "Named task" || refs[3].Title != "Boundary task" {
 		t.Fatalf("unexpected title fallbacks: %#v", refs)
 	}
+	if refs[0].WorkspaceDir != "/workspace/mycode" {
+		t.Fatalf("Codex cwd was not preserved: %#v", refs[0])
+	}
 	if len(calls) != 4 {
 		t.Fatalf("list calls = %d, want 4", len(calls))
 	}
 	for _, call := range calls {
-		if call.ProjectDir != scope.ProjectDir || call.Limit != listPageSize {
+		if call.Limit != listPageSize {
 			t.Fatalf("scope was not forwarded: %#v", call)
 		}
 	}
@@ -159,6 +170,75 @@ func TestProviderReadReturnsNoMessagesSentinel(t *testing.T) {
 	_, err := NewProvider(client).Read(context.Background(), validRef(), testScope(1_000, 2_000))
 	if !errors.Is(err, conversation.ErrNoMessagesInWindow) {
 		t.Fatalf("expected ErrNoMessagesInWindow, got %v", err)
+	}
+}
+
+func TestProviderReadPageUsesTurnPaginationAndPreservesOverflow(t *testing.T) {
+	turns := make([]Turn, 60)
+	for position := range turns {
+		started := int64(1_100 + position)
+		completed := started + 1
+		turns[position] = Turn{
+			Status: "completed", StartedAt: &started, CompletedAt: &completed,
+			Items: []ThreadItem{
+				{ID: fmt.Sprintf("user-%d", position), Type: "userMessage", Content: []UserInput{{Type: "text", Text: "question"}}},
+				{ID: fmt.Sprintf("assistant-%d", position), Type: "agentMessage", Phase: "final_answer", Text: "answer"},
+			},
+		}
+	}
+	var calls []ListTurnsRequest
+	client := &fakeClient{turns: func(_ context.Context, request ListTurnsRequest) (TurnPage, error) {
+		calls = append(calls, request)
+		return TurnPage{Turns: turns}, nil
+	}}
+	provider := NewProvider(client)
+
+	first, err := provider.ReadPage(context.Background(), validRef(), testScope(1_000, 2_000), conversation.ProviderPageRequest{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Messages) != 100 || first.NextPageToken == "" {
+		t.Fatalf("unexpected first page: messages=%d next=%q", len(first.Messages), first.NextPageToken)
+	}
+	second, err := provider.ReadPage(context.Background(), validRef(), testScope(1_000, 2_000), conversation.ProviderPageRequest{
+		PageToken: first.NextPageToken,
+		Limit:     100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Messages) != 20 || second.NextPageToken != "" {
+		t.Fatalf("unexpected second page: messages=%d next=%q", len(second.Messages), second.NextPageToken)
+	}
+	if len(calls) != 2 || calls[0].Limit != 100 || calls[0].ThreadID != validRef().ID {
+		t.Fatalf("unexpected turn requests: %#v", calls)
+	}
+	if second.Messages[0].MessageID != "thread-1/user-50" {
+		t.Fatalf("overflow messages were not preserved: %#v", second.Messages[0])
+	}
+}
+
+func TestProviderReadPageStopsAfterCrossingWindowStart(t *testing.T) {
+	calls := 0
+	client := &fakeClient{turns: func(_ context.Context, request ListTurnsRequest) (TurnPage, error) {
+		calls++
+		if request.Cursor != "" {
+			t.Fatalf("unexpected older-page cursor: %q", request.Cursor)
+		}
+		return TurnPage{
+			Turns: []Turn{
+				{Status: "completed", StartedAt: int64Pointer(1_100), CompletedAt: int64Pointer(1_200), Items: []ThreadItem{{ID: "answer", Type: "agentMessage", Text: "in window"}}},
+				{Status: "completed", StartedAt: int64Pointer(800), CompletedAt: int64Pointer(900), Items: []ThreadItem{{ID: "old", Type: "agentMessage", Text: "old"}}},
+			},
+			NextCursor: "older-page",
+		}, nil
+	}}
+	page, err := NewProvider(client).ReadPage(context.Background(), validRef(), testScope(1_000, 2_000), conversation.ProviderPageRequest{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || len(page.Messages) != 1 || page.NextPageToken != "" {
+		t.Fatalf("unexpected bounded page: calls=%d page=%#v", calls, page)
 	}
 }
 

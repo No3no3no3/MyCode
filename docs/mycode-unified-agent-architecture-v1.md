@@ -92,6 +92,14 @@ type UnifiedConversation struct {
 
 Conversation Service 只负责发现、读取、过滤和格式归一化，不负责知识提取或 Markdown 写入。
 
+它的基础读取方法只接受一条会话标识和时间窗口：
+
+```go
+Read(ctx context.Context, key ConversationKey, window TimeWindow) (UnifiedConversation, error)
+```
+
+`ConversationSelection` 是 Agent/Application 层的选择结果。Summary Service 与 Knowledge Assimilation 通过 `LoadSelection` 将它展开成多次基础 `Read`；Conversation Service 不理解 Summary、Knowledge Proposal 或 Agent Selection。
+
 当前明确不做：
 
 - MyCode Session Adapter；
@@ -348,8 +356,11 @@ CWD -> WorkspaceRoot -> knowledge/
 
 ```text
 Agent
-  -> Codex Reader
-  -> UnifiedConversation[]
+  -> list_ai_conversations
+  -> 选择 ConversationKey[]
+  -> plan_knowledge_proposal
+  -> Application.LoadSelection
+  -> Conversation Service.Read(key, window)
   -> Knowledge Assimilation.Plan
   -> Knowledge Assimilation.Commit
   -> Knowledge Store.Apply
@@ -359,7 +370,24 @@ Agent
 
 这是同一次 Agent 请求中的能力组合，请求始终由 MyCode Agent 处理。
 
-### 9.3 预览、修改后提交
+### 9.3 查看原文与普通总结
+
+```text
+查看原文
+  -> list_ai_conversations
+  -> read_ai_conversation
+  -> 每页最多 100 条消息
+
+普通总结
+  -> list_ai_conversations
+  -> summarize_ai_conversations
+  -> 工具内部读取并压缩
+  -> 不生成 Proposal，不修改知识库
+```
+
+“总结一下”默认走普通总结；“整理进知识库”才走 Plan；只有用户明确要求更新时才 Commit。
+
+### 9.4 预览、修改后提交
 
 ```text
 用户要求先预览
@@ -414,8 +442,8 @@ Session 上下文恢复已经具备初步能力，暂不为 UI 完整重放、My
 2. 实现 Knowledge Store 的 Search、ReadProject 和 ReadUnit。
 3. 把 Knowledge Store 的查询方法包装成 Agent 工具并注册给 MyCode Agent。
 4. 将现有 Pipeline 拆分为 Plan、Revise 和 Commit，并加入内存 ProposalWorkspace。
-5. 将 Codex、Claude Reader 与 Knowledge Assimilation 工具正式接入 Agent。
-6. 验证“读取外部对话 -> 预览/修改 Proposal -> 更新知识库 -> 读取最新项目状态 -> 继续回答”的完整链路。
+5. 将 Codex、Claude Reader 与 Knowledge Assimilation 工具正式接入 Agent。（已完成代码接线）
+6. 验证真实环境中的“读取外部对话 -> 普通总结或预览/修改 Proposal -> 更新知识库 -> 继续回答”完整链路。
 7. Conversation Reader 工具稳定后，删除仅用于兼容的 `routerModel` 配置字段。
 
 后续每一项的接口、状态和迁移方式单独讨论，不在本文提前展开。

@@ -118,6 +118,7 @@ func TestRunRegistersKnowledgeToolsForAgent(t *testing.T) {
 	_, _ = io.Copy(&out, outRead)
 	for _, name := range []string{
 		"search_knowledge", "read_project", "read_unit",
+		"list_ai_conversations", "read_ai_conversation", "summarize_ai_conversations",
 		"plan_knowledge_proposal", "revise_knowledge_proposal", "commit_knowledge_proposal",
 	} {
 		if !strings.Contains(out.String(), name+":") {

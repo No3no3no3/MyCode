@@ -5,15 +5,23 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
 
 // SessionClient is the stable boundary between the Go reader and Claude's SDK.
 type SessionClient interface {
-	ListSessions(context.Context, string) ([]Session, error)
-	GetSessionMessages(context.Context, string, string) ([]SessionMessage, error)
+	ListSessions(context.Context) ([]Session, error)
+	GetSessionMessages(context.Context, string, SessionMessagesRequest) ([]SessionMessage, error)
+}
+
+type SessionMessagesRequest struct {
+	Limit  int
+	Offset int
 }
 
 type Session struct {
@@ -21,6 +29,7 @@ type Session struct {
 	Summary      string    `json:"summary"`
 	CustomTitle  string    `json:"customTitle"`
 	FirstPrompt  string    `json:"firstPrompt"`
+	CWD          string    `json:"cwd"`
 	CreatedAt    time.Time `json:"createdAt"`
 	LastModified time.Time `json:"lastModified"`
 }
@@ -43,9 +52,10 @@ type ContentBlock struct {
 }
 
 type sidecarRequest struct {
-	Operation  string `json:"operation"`
-	ProjectDir string `json:"projectDir,omitempty"`
-	SessionID  string `json:"sessionId,omitempty"`
+	Operation string `json:"operation"`
+	SessionID string `json:"sessionId,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+	Offset    int    `json:"offset,omitempty"`
 }
 
 type sidecarResponse struct {
@@ -59,21 +69,70 @@ type AgentSDKClient struct {
 	ScriptPath string
 }
 
+const claudeSidecarPathEnv = "MYCODE_CLAUDE_SIDECAR_PATH"
+
 func NewAgentSDKClient(nodeBinary, scriptPath string) *AgentSDKClient {
 	return &AgentSDKClient{NodeBinary: nodeBinary, ScriptPath: scriptPath}
 }
 
-func (c *AgentSDKClient) ListSessions(ctx context.Context, projectDir string) ([]Session, error) {
+// DefaultSidecarPath locates the Claude sidecar bundled beside an installed
+// MyCode executable. A source-tree fallback keeps go run and local development
+// working, but is never the primary release path.
+func DefaultSidecarPath() (string, error) {
+	if configured := strings.TrimSpace(os.Getenv(claudeSidecarPathEnv)); configured != "" {
+		path, err := existingSidecarPath([]string{configured})
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", claudeSidecarPathEnv, err)
+		}
+		return path, nil
+	}
+
+	candidates := []string{}
+	if executable, err := os.Executable(); err == nil {
+		if resolved, resolveErr := filepath.EvalSymlinks(executable); resolveErr == nil {
+			executable = resolved
+		}
+		candidates = append(candidates, releaseSidecarPaths(executable)...)
+	}
+	if _, sourceFile, _, ok := runtime.Caller(0); ok {
+		candidates = append(candidates, filepath.Join(filepath.Dir(sourceFile), "sidecar.mjs"))
+	}
+	return existingSidecarPath(candidates)
+}
+
+func releaseSidecarPaths(executable string) []string {
+	directory := filepath.Dir(executable)
+	return []string{
+		filepath.Join(directory, "resources", "claude", "sidecar.mjs"),
+		filepath.Join(directory, "..", "resources", "claude", "sidecar.mjs"),
+		filepath.Join(directory, "..", "lib", "mycode", "claude", "sidecar.mjs"),
+	}
+}
+
+func existingSidecarPath(candidates []string) (string, error) {
+	for _, candidate := range candidates {
+		info, err := os.Stat(candidate)
+		if err == nil && info.Mode().IsRegular() {
+			return filepath.Abs(candidate)
+		}
+	}
+	return "", fmt.Errorf("Claude Agent SDK sidecar was not found; install resources/claude beside MyCode or set %s", claudeSidecarPathEnv)
+}
+
+func (c *AgentSDKClient) ListSessions(ctx context.Context) ([]Session, error) {
 	var response sidecarResponse
-	if err := c.call(ctx, sidecarRequest{Operation: "list_sessions", ProjectDir: projectDir}, &response); err != nil {
+	if err := c.call(ctx, sidecarRequest{Operation: "list_sessions"}, &response); err != nil {
 		return nil, err
 	}
 	return response.Sessions, nil
 }
 
-func (c *AgentSDKClient) GetSessionMessages(ctx context.Context, sessionID, projectDir string) ([]SessionMessage, error) {
+func (c *AgentSDKClient) GetSessionMessages(ctx context.Context, sessionID string, page SessionMessagesRequest) ([]SessionMessage, error) {
+	if page.Limit < 0 || page.Offset < 0 {
+		return nil, fmt.Errorf("Claude message limit and offset must not be negative")
+	}
 	var response sidecarResponse
-	request := sidecarRequest{Operation: "get_session_messages", ProjectDir: projectDir, SessionID: sessionID}
+	request := sidecarRequest{Operation: "get_session_messages", SessionID: sessionID, Limit: page.Limit, Offset: page.Offset}
 	if err := c.call(ctx, request, &response); err != nil {
 		return nil, err
 	}

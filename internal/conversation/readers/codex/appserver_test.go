@@ -24,10 +24,9 @@ func TestAppServerClientInitializesAndUsesV2ThreadMethods(t *testing.T) {
 	}()
 
 	page, err := client.ListThreads(context.Background(), ListThreadsRequest{
-		Archived:   true,
-		Cursor:     "next-page",
-		Limit:      25,
-		ProjectDir: "/workspace/mycode",
+		Archived: true,
+		Cursor:   "next-page",
+		Limit:    25,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +45,14 @@ func TestAppServerClientInitializesAndUsesV2ThreadMethods(t *testing.T) {
 	}
 	if len(thread.Turns) != 1 || !reflect.DeepEqual(thread.Turns[0].Items, wantItems) {
 		t.Fatalf("unexpected decoded thread: %#v", thread)
+	}
+
+	turnPage, err := client.ListTurns(context.Background(), ListTurnsRequest{ThreadID: "thread-1", Cursor: "turn-page", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if turnPage.NextCursor != "older-turns" || len(turnPage.Turns) != 1 || !reflect.DeepEqual(turnPage.Turns[0].Items, wantItems) {
+		t.Fatalf("unexpected turn page: %#v", turnPage)
 	}
 }
 
@@ -79,7 +86,9 @@ func TestAppServerHelperProcess(t *testing.T) {
 	assertHelperParam(t, list.Params, "archived", true)
 	assertHelperParam(t, list.Params, "cursor", "next-page")
 	assertHelperParam(t, list.Params, "limit", float64(25))
-	assertHelperParam(t, list.Params, "cwd", "/workspace/mycode")
+	if _, exists := list.Params["cwd"]; exists {
+		t.Fatalf("thread/list should not be scoped by cwd: %#v", list.Params)
+	}
 	assertHelperParam(t, list.Params, "sortKey", "updated_at")
 	assertHelperParam(t, list.Params, "sortDirection", "desc")
 	writeHelperResponse(t, encoder, list.ID, map[string]any{
@@ -108,6 +117,26 @@ func TestAppServerHelperProcess(t *testing.T) {
 				},
 			}},
 		},
+	})
+
+	turns := decodeHelperRequest(t, decoder)
+	if turns.JSONRPC != "" || turns.Method != "thread/turns/list" {
+		t.Fatalf("unexpected turn list method: %q", turns.Method)
+	}
+	assertHelperParam(t, turns.Params, "threadId", "thread-1")
+	assertHelperParam(t, turns.Params, "cursor", "turn-page")
+	assertHelperParam(t, turns.Params, "limit", float64(10))
+	assertHelperParam(t, turns.Params, "sortDirection", "desc")
+	assertHelperParam(t, turns.Params, "itemsView", "full")
+	writeHelperResponse(t, encoder, turns.ID, map[string]any{
+		"data": []any{map[string]any{
+			"status": "completed", "startedAt": 150, "completedAt": 190,
+			"items": []any{
+				map[string]any{"id": "item-user-1", "type": "userMessage", "content": []any{map[string]any{"type": "text", "text": "question"}}},
+				map[string]any{"id": "item-assistant-1", "type": "agentMessage", "text": "answer", "phase": "final_answer"},
+			},
+		}},
+		"nextCursor": "older-turns",
 	})
 }
 

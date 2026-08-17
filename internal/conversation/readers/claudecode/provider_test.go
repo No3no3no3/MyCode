@@ -3,6 +3,7 @@ package claudecode
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -11,19 +12,17 @@ import (
 )
 
 type fakeSessionClient struct {
-	sessions       []Session
-	messages       []SessionMessage
-	listProject    string
-	messageProject string
+	sessions []Session
+	messages []SessionMessage
+	requests []SessionMessagesRequest
 }
 
-func (f *fakeSessionClient) ListSessions(_ context.Context, projectDir string) ([]Session, error) {
-	f.listProject = projectDir
+func (f *fakeSessionClient) ListSessions(context.Context) ([]Session, error) {
 	return f.sessions, nil
 }
 
-func (f *fakeSessionClient) GetSessionMessages(_ context.Context, _ string, projectDir string) ([]SessionMessage, error) {
-	f.messageProject = projectDir
+func (f *fakeSessionClient) GetSessionMessages(_ context.Context, _ string, request SessionMessagesRequest) ([]SessionMessage, error) {
+	f.requests = append(f.requests, request)
 	return f.messages, nil
 }
 
@@ -42,14 +41,14 @@ func (failingTranscriptIndex) Load(context.Context, string) (map[string]Transcri
 func TestProviderListsLongLivedSessionModifiedAfterWindowStart(t *testing.T) {
 	window := testWindow()
 	client := &fakeSessionClient{sessions: []Session{
-		{ID: "active", Summary: "Daily work", CreatedAt: window.Start.Add(-30 * 24 * time.Hour), LastModified: window.Start.Add(time.Hour)},
+		{ID: "active", Summary: "Daily work", CWD: "/workspace/project", CreatedAt: window.Start.Add(-30 * 24 * time.Hour), LastModified: window.Start.Add(time.Hour)},
 		// A past-window query must keep sessions modified after the window end:
 		// their transcript can still contain messages inside the requested day.
 		{ID: "modified-later", Summary: "Continued later", CreatedAt: window.Start.Add(-time.Hour), LastModified: window.End.Add(time.Hour)},
 		{ID: "old", Summary: "Old work", LastModified: window.Start.Add(-time.Nanosecond)},
 	}}
 	provider := NewProvider(client, fakeTranscriptIndex{})
-	scope := conversation.ConversationScope{Window: window, ProjectDir: "/workspace/project"}
+	scope := conversation.ConversationScope{Window: window}
 
 	refs, err := provider.List(context.Background(), scope)
 	if err != nil {
@@ -61,8 +60,8 @@ func TestProviderListsLongLivedSessionModifiedAfterWindowStart(t *testing.T) {
 	if refs[1].Title != "Daily work" {
 		t.Fatalf("unexpected title: %q", refs[1].Title)
 	}
-	if client.listProject != scope.ProjectDir {
-		t.Fatalf("project directory not forwarded: %q", client.listProject)
+	if refs[1].WorkspaceDir != "/workspace/project" {
+		t.Fatalf("Claude cwd was not preserved: %#v", refs[1])
 	}
 }
 
@@ -92,7 +91,7 @@ func TestProviderReadFiltersByTimestampAndMessageKind(t *testing.T) {
 	}
 	provider := NewProvider(client, index)
 	ref := conversation.ConversationRef{Source: conversation.SourceClaudeCode, ID: "session-1", Title: "Session", UpdatedAt: window.Start.Add(time.Hour)}
-	scope := conversation.ConversationScope{Window: window, ProjectDir: "/workspace/project"}
+	scope := conversation.ConversationScope{Window: window}
 
 	conversation, err := provider.Read(context.Background(), ref, scope)
 	if err != nil {
@@ -107,9 +106,6 @@ func TestProviderReadFiltersByTimestampAndMessageKind(t *testing.T) {
 	}
 	if !conversation.Messages[0].OccurredAt.Equal(window.Start) || !conversation.Messages[1].OccurredAt.Equal(window.End.Add(-time.Nanosecond)) {
 		t.Fatalf("source message times were not preserved: %#v", conversation.Messages)
-	}
-	if client.messageProject != scope.ProjectDir {
-		t.Fatalf("project directory not forwarded: %q", client.messageProject)
 	}
 }
 
@@ -145,6 +141,34 @@ func TestProviderReadEmptySDKResultReturnsSentinelWithoutTranscriptLookup(t *tes
 	_, err := provider.Read(context.Background(), ref, conversation.ConversationScope{Window: window})
 	if !errors.Is(err, conversation.ErrNoMessagesInWindow) {
 		t.Fatalf("expected ErrNoMessagesInWindow, got %v", err)
+	}
+}
+
+func TestProviderReadPagePassesLimitAndOffsetToSDK(t *testing.T) {
+	window := testWindow()
+	messages := make([]SessionMessage, 100)
+	index := make(fakeTranscriptIndex, len(messages))
+	for position := range messages {
+		id := fmt.Sprintf("message-%d", position)
+		messages[position] = message(id, "user", "content")
+		index[id] = TranscriptEntry{Timestamp: window.Start.Add(time.Duration(position) * time.Second)}
+	}
+	client := &fakeSessionClient{messages: messages}
+	provider := NewProvider(client, index)
+	ref := conversation.ConversationRef{Source: conversation.SourceClaudeCode, ID: "session-1", Title: "Session", UpdatedAt: window.Start}
+
+	page, err := provider.ReadPage(context.Background(), ref, conversation.ConversationScope{Window: window}, conversation.ProviderPageRequest{
+		PageToken: "200",
+		Limit:     100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(client.requests) != 1 || client.requests[0].Limit != 100 || client.requests[0].Offset != 200 {
+		t.Fatalf("unexpected SDK request: %#v", client.requests)
+	}
+	if len(page.Messages) != 100 || page.NextPageToken != "300" {
+		t.Fatalf("unexpected page: messages=%d next=%q", len(page.Messages), page.NextPageToken)
 	}
 }
 

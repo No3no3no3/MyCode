@@ -5,13 +5,14 @@ for await (const chunk of process.stdin) chunks.push(chunk);
 
 try {
   const request = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  const options = request.projectDir ? { dir: request.projectDir } : {};
-
   if (request.operation === "list_sessions") {
-    const sessions = await listSessions(options);
+    const sessions = await listSessions();
     write({ sessions: sessions.map(normalizeSession) });
   } else if (request.operation === "get_session_messages") {
     if (!request.sessionId) throw new Error("sessionId is required");
+    const options = {};
+    if (Number.isInteger(request.limit) && request.limit > 0) options.limit = request.limit;
+    if (Number.isInteger(request.offset) && request.offset >= 0) options.offset = request.offset;
     const messages = await getSessionMessages(request.sessionId, options);
     write({ messages: messages.map(normalizeMessage) });
   } else {
@@ -28,6 +29,7 @@ function normalizeSession(session) {
     summary: session.summary ?? "",
     customTitle: session.customTitle ?? "",
     firstPrompt: session.firstPrompt ?? "",
+    cwd: session.cwd ?? "",
     createdAt: toISO(session.createdAt),
     lastModified: toISO(session.lastModified),
   };

@@ -31,7 +31,7 @@ func TestTimeWindowIsHalfOpen(t *testing.T) {
 
 func TestConversationScopeValidate(t *testing.T) {
 	start := time.Date(2026, time.August, 3, 0, 0, 0, 0, time.UTC)
-	valid := ConversationScope{Window: TimeWindow{Start: start, End: start.Add(time.Hour)}, ProjectDir: "/workspace/project"}
+	valid := ConversationScope{Window: TimeWindow{Start: start, End: start.Add(time.Hour)}}
 	if err := valid.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -39,8 +39,6 @@ func TestConversationScopeValidate(t *testing.T) {
 	invalid := []ConversationScope{
 		{},
 		{Window: TimeWindow{Start: start, End: start}},
-		{Window: valid.Window, ProjectDir: "relative/project"},
-		{Window: valid.Window, ProjectDir: " "},
 	}
 	for index, scope := range invalid {
 		if err := scope.Validate(); err == nil {

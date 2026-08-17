@@ -4,48 +4,52 @@ import (
 	"context"
 	"encoding/json"
 
+	"mycode/internal/conversation"
 	knowledgePipeline "mycode/internal/knowledge/pipeline"
 	"mycode/internal/tools"
 )
 
-func KnowledgeAssimilationTools(assimilation knowledgePipeline.KnowledgeAssimilation, workspace *knowledgePipeline.ProposalWorkspace) []tools.Definition {
+type ConversationReader interface {
+	Read(context.Context, conversation.ConversationKey, conversation.TimeWindow) (conversation.UnifiedConversation, error)
+}
+
+func KnowledgeAssimilationTools(reader ConversationReader, assimilation knowledgePipeline.KnowledgeAssimilation, workspace *knowledgePipeline.ProposalWorkspace) []tools.Definition {
 	return []tools.Definition{
-		newPlanKnowledgeProposalTool(assimilation, workspace),
+		newPlanKnowledgeProposalTool(reader, assimilation, workspace),
 		newReviseKnowledgeProposalTool(assimilation, workspace),
 		newCommitKnowledgeProposalTool(assimilation, workspace),
 	}
 }
 
-func newPlanKnowledgeProposalTool(assimilation knowledgePipeline.KnowledgeAssimilation, workspace *knowledgePipeline.ProposalWorkspace) tools.Definition {
-	messageSchema := strictObjectSchema(map[string]any{
-		"message_id":  map[string]any{"type": "string", "minLength": 1},
-		"role":        map[string]any{"type": "string", "enum": []any{"user", "assistant", "system"}},
-		"content":     map[string]any{"type": "string", "minLength": 1},
-		"occurred_at": map[string]any{"type": "string"},
-	}, []string{"message_id", "role", "content"})
-	conversationSchema := strictObjectSchema(map[string]any{
-		"id":       map[string]any{"type": "string", "minLength": 1},
-		"source":   map[string]any{"type": "string", "enum": []any{"codex", "chatgpt", "claude_code"}},
-		"title":    map[string]any{"type": "string", "minLength": 1},
-		"messages": map[string]any{"type": "array", "minItems": 1, "items": messageSchema},
-	}, []string{"id", "source", "title", "messages"})
+func newPlanKnowledgeProposalTool(reader ConversationReader, assimilation knowledgePipeline.KnowledgeAssimilation, workspace *knowledgePipeline.ProposalWorkspace) tools.Definition {
+	conversationKeySchema := strictObjectSchema(map[string]any{
+		"source": map[string]any{"type": "string", "enum": []any{"codex", "claude_code"}},
+		"id":     map[string]any{"type": "string", "minLength": 1},
+	}, []string{"source", "id"})
+	windowSchema := strictObjectSchema(map[string]any{
+		"start": map[string]any{"type": "string", "minLength": 1},
+		"end":   map[string]any{"type": "string", "minLength": 1},
+	}, []string{"start", "end"})
 	return tools.Definition{
 		Name:        "plan_knowledge_proposal",
-		Description: "Compile normalized AI conversations into a pending knowledge proposal without modifying Markdown.",
+		Description: "Use only when the user asks to organize AI conversations into knowledge. Read selected conversations internally and compile a pending proposal without returning raw messages or modifying Markdown. For an ordinary summary use summarize_ai_conversations instead. Select source and id values from list_ai_conversations first.",
 		InputSchema: strictObjectSchema(map[string]any{
-			"conversations": map[string]any{"type": "array", "minItems": 1, "items": conversationSchema},
-		}, []string{"conversations"}),
+			"conversations": map[string]any{"type": "array", "minItems": 1, "items": conversationKeySchema},
+			"window":        windowSchema,
+		}, []string{"conversations", "window"}),
 		Run: func(ctx context.Context, raw json.RawMessage, _ tools.Context) tools.Result {
-			if assimilation == nil || workspace == nil {
-				return tools.Error("knowledge assimilation and proposal workspace are required")
+			if reader == nil || assimilation == nil || workspace == nil {
+				return tools.Error("conversation reader, knowledge assimilation, and proposal workspace are required")
 			}
-			var input struct {
-				Conversations []knowledgePipeline.UnifiedConversation `json:"conversations"`
-			}
+			var input conversation.ConversationSelection
 			if err := json.Unmarshal(raw, &input); err != nil {
 				return tools.Error(err.Error())
 			}
-			proposal, err := assimilation.Plan(ctx, input.Conversations)
+			conversations, err := conversation.LoadSelection(ctx, reader, input)
+			if err != nil {
+				return tools.Error(err.Error())
+			}
+			proposal, err := assimilation.Plan(ctx, conversations)
 			if err != nil {
 				return tools.Error(err.Error())
 			}

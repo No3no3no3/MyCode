@@ -4,12 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"mycode/internal/cli/manage"
 	"mycode/internal/config"
+	"mycode/internal/conversation"
+	conversationAgentTools "mycode/internal/conversation/agenttools"
+	"mycode/internal/conversation/readers/claudecode"
+	"mycode/internal/conversation/readers/codex"
 	"mycode/internal/core/message"
 	"mycode/internal/core/permissions"
 	knowledgeAgentTools "mycode/internal/knowledge/agenttools"
@@ -53,27 +60,43 @@ func run(ctx context.Context, argv []string) error {
 	if err != nil {
 		return fmt.Errorf("open knowledge store: %w", err)
 	}
+	conversationService, err := newConversationService()
+	if err != nil {
+		_ = knowledgeBackend.Close()
+		return fmt.Errorf("construct conversation service: %w", err)
+	}
 	mcpResult := mcp.CreateBackedTools(ctx, cwd, runtime.MCPServers)
 	definitions := append(toolRegistry.List(), tools.KnowledgeReadTools(knowledgeBackend)...)
+	definitions = append(definitions, conversationAgentTools.ConversationReadTools(conversationService)...)
 	if runtimeErr == nil {
 		semanticModel, err := model.NewFromRuntime(runtime, tools.NewRegistry(nil, tools.Metadata{}))
 		if err != nil {
 			_ = mcpResult.Dispose(ctx)
+			_ = conversationService.Close()
 			_ = knowledgeBackend.Close()
 			return err
 		}
 		assimilation, err := knowledgePipeline.NewKnowledgeAssimilation(knowledgeRoot, semanticModel, knowledgeBackend)
 		if err != nil {
 			_ = mcpResult.Dispose(ctx)
+			_ = conversationService.Close()
 			_ = knowledgeBackend.Close()
 			return fmt.Errorf("construct knowledge assimilation: %w", err)
 		}
+		summarizer, err := conversation.NewConversationSummarizer(semanticModel)
+		if err != nil {
+			_ = mcpResult.Dispose(ctx)
+			_ = conversationService.Close()
+			_ = knowledgeBackend.Close()
+			return fmt.Errorf("construct conversation summarizer: %w", err)
+		}
 		workspace := &knowledgePipeline.ProposalWorkspace{}
-		definitions = append(definitions, knowledgeAgentTools.KnowledgeAssimilationTools(assimilation, workspace)...)
+		definitions = append(definitions, conversationAgentTools.ConversationSummaryTool(conversationService, summarizer))
+		definitions = append(definitions, knowledgeAgentTools.KnowledgeAssimilationTools(conversationService, assimilation, workspace)...)
 	}
 	definitions = append(definitions, mcpResult.Tools...)
 	toolRegistry = tools.NewRegistry(definitions, tools.Metadata{MCPServers: mcpResult.Servers}).WithDisposer(func(disposeCtx context.Context) error {
-		return errors.Join(mcpResult.Dispose(disposeCtx), knowledgeBackend.Close())
+		return errors.Join(mcpResult.Dispose(disposeCtx), conversationService.Close(), knowledgeBackend.Close())
 	})
 	defer func() {
 		_ = toolRegistry.Dispose(ctx)
@@ -83,6 +106,7 @@ func run(ctx context.Context, argv []string) error {
 	// 告诉模型“行为规则”和“环境背景”
 	systemPrompt := prompt.Build(ctx, prompt.Args{
 		CWD:               cwd,
+		Now:               time.Now(),
 		PermissionSummary: pm.Summary(),
 		MCPServers:        toolRegistry.MCPServers(),
 	})
@@ -134,6 +158,34 @@ func run(ctx context.Context, argv []string) error {
 		fmt.Println("model:", runtime.Model)
 	}
 	return app.Run(ctx)
+}
+
+func newConversationService() (*conversation.ConversationService, error) {
+	return conversation.NewConversationService(map[conversation.ConversationSource]conversation.ProviderLoader{
+		conversation.SourceCodex: func(ctx context.Context) (conversation.ConversationProvider, io.Closer, error) {
+			client, err := codex.NewAppServerClient(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			return codex.NewProvider(client), client, nil
+		},
+		conversation.SourceClaudeCode: func(context.Context) (conversation.ConversationProvider, io.Closer, error) {
+			nodeBinary, err := exec.LookPath("node")
+			if err != nil {
+				return nil, nil, fmt.Errorf("locate Node.js for Claude Reader: %w", err)
+			}
+			sidecarPath, err := claudecode.DefaultSidecarPath()
+			if err != nil {
+				return nil, nil, err
+			}
+			transcripts, err := claudecode.NewFileTranscriptIndex("")
+			if err != nil {
+				return nil, nil, err
+			}
+			client := claudecode.NewAgentSDKClient(nodeBinary, sidecarPath)
+			return claudecode.NewProvider(client, transcripts), nil, nil
+		},
+	})
 }
 
 type startupArgs struct {

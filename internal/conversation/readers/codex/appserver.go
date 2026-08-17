@@ -87,9 +87,6 @@ func (c *AppServerClient) ListThreads(ctx context.Context, request ListThreadsRe
 	if request.Cursor != "" {
 		params["cursor"] = request.Cursor
 	}
-	if request.ProjectDir != "" {
-		params["cwd"] = request.ProjectDir
-	}
 	var response struct {
 		Data       []appServerThread `json:"data"`
 		NextCursor string            `json:"nextCursor"`
@@ -116,6 +113,33 @@ func (c *AppServerClient) ReadThread(ctx context.Context, id string, includeTurn
 		return Thread{}, err
 	}
 	return response.Thread.toThread(), nil
+}
+
+// ListTurns calls the App Server's bounded turn-history endpoint. Newest-first
+// order lets a bounded read reach a recent time window without scanning an
+// old thread from its beginning.
+func (c *AppServerClient) ListTurns(ctx context.Context, request ListTurnsRequest) (TurnPage, error) {
+	params := map[string]any{
+		"threadId":      request.ThreadID,
+		"limit":         request.Limit,
+		"sortDirection": "desc",
+		"itemsView":     "full",
+	}
+	if request.Cursor != "" {
+		params["cursor"] = request.Cursor
+	}
+	var response struct {
+		Data       []appServerTurn `json:"data"`
+		NextCursor string          `json:"nextCursor"`
+	}
+	if err := c.call(ctx, "thread/turns/list", params, &response); err != nil {
+		return TurnPage{}, err
+	}
+	page := TurnPage{NextCursor: response.NextCursor, Turns: make([]Turn, 0, len(response.Data))}
+	for _, turn := range response.Data {
+		page.Turns = append(page.Turns, turn.toTurn())
+	}
+	return page, nil
 }
 
 // Close 关闭输入管道并终止 App Server 子进程；重复调用不会重复清理资源。
@@ -264,27 +288,26 @@ func (thread appServerThread) toThread() Thread {
 		Turns:          make([]Turn, 0, len(thread.Turns)),
 	}
 	for _, turn := range thread.Turns {
-		converted := Turn{
-			Status:      turn.Status,
-			StartedAt:   turn.StartedAt,
-			CompletedAt: turn.CompletedAt,
-			Items:       make([]ThreadItem, 0, len(turn.Items)),
-		}
-		for _, item := range turn.Items {
-			convertedItem := ThreadItem{
-				ID:    item.ID,
-				Type:  item.Type,
-				Text:  item.Text,
-				Phase: item.Phase,
-			}
-			for _, input := range item.Content {
-				convertedItem.Content = append(convertedItem.Content, UserInput{Type: input.Type, Text: input.Text})
-			}
-			converted.Items = append(converted.Items, convertedItem)
-		}
-		result.Turns = append(result.Turns, converted)
+		result.Turns = append(result.Turns, turn.toTurn())
 	}
 	return result
+}
+
+func (turn appServerTurn) toTurn() Turn {
+	converted := Turn{
+		Status:      turn.Status,
+		StartedAt:   turn.StartedAt,
+		CompletedAt: turn.CompletedAt,
+		Items:       make([]ThreadItem, 0, len(turn.Items)),
+	}
+	for _, item := range turn.Items {
+		convertedItem := ThreadItem{ID: item.ID, Type: item.Type, Text: item.Text, Phase: item.Phase}
+		for _, input := range item.Content {
+			convertedItem.Content = append(convertedItem.Content, UserInput{Type: input.Type, Text: input.Text})
+		}
+		converted.Items = append(converted.Items, convertedItem)
+	}
+	return converted
 }
 
 // 编译期检查：确保 AppServerClient 实现了 Client 接口。

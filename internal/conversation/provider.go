@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -53,32 +52,20 @@ func (w TimeWindow) Overlaps(start, end time.Time) bool {
 }
 
 type ConversationScope struct {
-	Window     TimeWindow `json:"window"`
-	ProjectDir string     `json:"project_dir,omitempty"` // 预留 ： 读取指定项目下的能力
+	Window TimeWindow `json:"window"`
 }
 
 func (s ConversationScope) Validate() error {
-	if err := s.Window.Validate(); err != nil {
-		return err
-	}
-	if s.ProjectDir == "" {
-		return nil
-	}
-	if strings.TrimSpace(s.ProjectDir) == "" {
-		return fmt.Errorf("project directory must not be blank")
-	}
-	if !filepath.IsAbs(s.ProjectDir) {
-		return fmt.Errorf("project directory must be absolute")
-	}
-	return nil
+	return s.Window.Validate()
 }
 
 type ConversationRef struct {
-	Source    ConversationSource `json:"source"`
-	ID        string             `json:"id"`
-	Title     string             `json:"title"`
-	CreatedAt time.Time          `json:"created_at,omitempty"`
-	UpdatedAt time.Time          `json:"updated_at"`
+	Source       ConversationSource `json:"source"`
+	ID           string             `json:"id"`
+	Title        string             `json:"title"`
+	CreatedAt    time.Time          `json:"created_at,omitempty"`
+	UpdatedAt    time.Time          `json:"updated_at"`
+	WorkspaceDir string             `json:"workspace_dir,omitempty"`
 }
 
 func (r ConversationRef) Validate() error {
@@ -97,8 +84,102 @@ func (r ConversationRef) Validate() error {
 	return nil
 }
 
+func (r ConversationRef) Key() ConversationKey {
+	return ConversationKey{Source: r.Source, ID: r.ID}
+}
+
+// ConversationKey is the smallest stable reference needed to select one
+// conversation across multiple providers.
+type ConversationKey struct {
+	Source ConversationSource `json:"source"`
+	ID     string             `json:"id"`
+}
+
+func (k ConversationKey) Validate() error {
+	if err := validateConversationSource(k.Source); err != nil {
+		return err
+	}
+	return validateProviderID("conversation id", k.ID)
+}
+
+type ConversationQuery struct {
+	Sources []ConversationSource `json:"sources"`
+	Window  TimeWindow           `json:"window"`
+}
+
+func (q ConversationQuery) Validate() error {
+	if err := q.Window.Validate(); err != nil {
+		return err
+	}
+	if len(q.Sources) == 0 {
+		return fmt.Errorf("conversation sources are required")
+	}
+	seen := make(map[ConversationSource]struct{}, len(q.Sources))
+	for index, source := range q.Sources {
+		if err := validateConversationSource(source); err != nil {
+			return fmt.Errorf("sources[%d]: %w", index, err)
+		}
+		if _, duplicate := seen[source]; duplicate {
+			return fmt.Errorf("sources[%d] duplicates source %q", index, source)
+		}
+		seen[source] = struct{}{}
+	}
+	return nil
+}
+
+type ConversationSelection struct {
+	Conversations []ConversationKey `json:"conversations"`
+	Window        TimeWindow        `json:"window"`
+}
+
+func (s ConversationSelection) Validate() error {
+	if err := s.Window.Validate(); err != nil {
+		return err
+	}
+	if len(s.Conversations) == 0 {
+		return fmt.Errorf("selected conversations are required")
+	}
+	seen := make(map[string]struct{}, len(s.Conversations))
+	for index, key := range s.Conversations {
+		if err := key.Validate(); err != nil {
+			return fmt.Errorf("conversations[%d]: %w", index, err)
+		}
+		identity := string(key.Source) + ":" + key.ID
+		if _, duplicate := seen[identity]; duplicate {
+			return fmt.Errorf("conversations[%d] duplicates %q", index, identity)
+		}
+		seen[identity] = struct{}{}
+	}
+	return nil
+}
+
 type ConversationProvider interface {
 	Source() ConversationSource
 	List(context.Context, ConversationScope) ([]ConversationRef, error)
 	Read(context.Context, ConversationRef, ConversationScope) (UnifiedConversation, error)
+}
+
+// ProviderPageRequest is the source-neutral paging contract. PageToken is
+// opaque to callers and is interpreted only by the selected provider.
+type ProviderPageRequest struct {
+	PageToken string
+	Limit     int
+}
+
+func (r ProviderPageRequest) Validate() error {
+	if r.Limit <= 0 {
+		return fmt.Errorf("message page limit must be positive")
+	}
+	return nil
+}
+
+type ProviderConversationPage struct {
+	Messages      []ConversationMessage
+	NextPageToken string
+}
+
+// PaginatedConversationProvider reads a bounded source page without first
+// materializing the complete conversation.
+type PaginatedConversationProvider interface {
+	ReadPage(context.Context, ConversationRef, ConversationScope, ProviderPageRequest) (ProviderConversationPage, error)
 }

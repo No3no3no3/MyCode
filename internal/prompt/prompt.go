@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"mycode/internal/tools"
 )
@@ -15,6 +16,7 @@ type Args struct {
 	Home              string
 	PermissionSummary []string
 	MCPServers        []tools.MCPServerSummary
+	Now               time.Time
 }
 
 // Build 负责组装发给模型的 system prompt。它不会调用模型，只是把当前
@@ -58,11 +60,16 @@ type Args struct {
 // - Project instructions：<cwd>/CLAUDE.md 的内容。
 // - Context error：如果 ctx 已经取消或超时，会把错误也追加进提示词。
 func Build(ctx context.Context, args Args) string {
+	now := args.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
 	parts := []string{
 		"You are mycode, a terminal coding assistant.",
 		"Default behavior: inspect the repository, use tools, make code changes when appropriate, and explain results clearly.",
 		"Prefer reading files, searching code, editing files, and running verification commands over giving purely theoretical advice.",
 		"Current cwd: " + args.CWD,
+		"Current date and time: " + now.Format(time.RFC3339) + "\nTimezone: " + now.Location().String(),
 		"You can inspect or modify paths outside the current cwd when the user asks, but tool permissions may pause for approval first.",
 		"When making code changes, keep them minimal, practical, and working-oriented.",
 		"If the user clearly asked you to build, modify, optimize, or generate something, do the work instead of stopping at a plan.",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"mycode/internal/conversation"
@@ -29,7 +30,7 @@ func (p *Provider) List(ctx context.Context, scope conversation.ConversationScop
 	if p == nil || p.sessions == nil {
 		return nil, fmt.Errorf("Claude session client is required")
 	}
-	sessions, err := p.sessions.ListSessions(ctx, scope.ProjectDir)
+	sessions, err := p.sessions.ListSessions(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list Claude sessions: %w", err)
 	}
@@ -45,11 +46,12 @@ func (p *Provider) List(ctx context.Context, scope conversation.ConversationScop
 			continue
 		}
 		refs = append(refs, conversation.ConversationRef{
-			Source:    conversation.SourceClaudeCode,
-			ID:        session.ID,
-			Title:     sessionTitle(session),
-			CreatedAt: session.CreatedAt,
-			UpdatedAt: session.LastModified,
+			Source:       conversation.SourceClaudeCode,
+			ID:           session.ID,
+			Title:        sessionTitle(session),
+			CreatedAt:    session.CreatedAt,
+			UpdatedAt:    session.LastModified,
+			WorkspaceDir: session.CWD,
 		})
 	}
 	sort.Slice(refs, func(left, right int) bool {
@@ -75,7 +77,7 @@ func (p *Provider) Read(ctx context.Context, ref conversation.ConversationRef, s
 		return conversation.UnifiedConversation{}, fmt.Errorf("Claude session client and transcript index are required")
 	}
 
-	messages, err := p.sessions.GetSessionMessages(ctx, ref.ID, scope.ProjectDir)
+	messages, err := p.sessions.GetSessionMessages(ctx, ref.ID, SessionMessagesRequest{})
 	if err != nil {
 		return conversation.UnifiedConversation{}, fmt.Errorf("read Claude SDK messages for session %q: %w", ref.ID, err)
 	}
@@ -87,6 +89,69 @@ func (p *Provider) Read(ctx context.Context, ref conversation.ConversationRef, s
 		return conversation.UnifiedConversation{}, fmt.Errorf("read Claude transcript index for session %q: %w", ref.ID, err)
 	}
 
+	unified, err := normalizeSessionMessages(messages, index, scope.Window)
+	if err != nil {
+		return conversation.UnifiedConversation{}, err
+	}
+	if len(unified) == 0 {
+		return conversation.UnifiedConversation{}, fmt.Errorf("Claude session %q: %w", ref.ID, conversation.ErrNoMessagesInWindow)
+	}
+	normalized := conversation.UnifiedConversation{
+		ID:           ref.ID,
+		Source:       conversation.SourceClaudeCode,
+		Title:        ref.Title,
+		WorkspaceDir: ref.WorkspaceDir,
+		Messages:     unified,
+	}
+	if err := normalized.ValidateMessageIdentity(); err != nil {
+		return conversation.UnifiedConversation{}, fmt.Errorf("unified Claude conversation: %w", err)
+	}
+	return normalized, nil
+}
+
+func (p *Provider) ReadPage(ctx context.Context, ref conversation.ConversationRef, scope conversation.ConversationScope, request conversation.ProviderPageRequest) (conversation.ProviderConversationPage, error) {
+	if err := scope.Validate(); err != nil {
+		return conversation.ProviderConversationPage{}, fmt.Errorf("Claude conversation scope: %w", err)
+	}
+	if err := ref.Validate(); err != nil {
+		return conversation.ProviderConversationPage{}, fmt.Errorf("Claude conversation reference: %w", err)
+	}
+	if ref.Source != conversation.SourceClaudeCode {
+		return conversation.ProviderConversationPage{}, fmt.Errorf("Claude provider cannot read source %q", ref.Source)
+	}
+	if err := request.Validate(); err != nil {
+		return conversation.ProviderConversationPage{}, err
+	}
+	if p == nil || p.sessions == nil || p.transcripts == nil {
+		return conversation.ProviderConversationPage{}, fmt.Errorf("Claude session client and transcript index are required")
+	}
+	offset, err := decodeOffsetPageToken(request.PageToken)
+	if err != nil {
+		return conversation.ProviderConversationPage{}, err
+	}
+	messages, err := p.sessions.GetSessionMessages(ctx, ref.ID, SessionMessagesRequest{Limit: request.Limit, Offset: offset})
+	if err != nil {
+		return conversation.ProviderConversationPage{}, fmt.Errorf("read Claude SDK message page for session %q: %w", ref.ID, err)
+	}
+	page := conversation.ProviderConversationPage{Messages: []conversation.ConversationMessage{}}
+	if len(messages) == 0 {
+		return page, nil
+	}
+	index, err := p.transcripts.Load(ctx, ref.ID)
+	if err != nil {
+		return conversation.ProviderConversationPage{}, fmt.Errorf("read Claude transcript index for session %q: %w", ref.ID, err)
+	}
+	page.Messages, err = normalizeSessionMessages(messages, index, scope.Window)
+	if err != nil {
+		return conversation.ProviderConversationPage{}, err
+	}
+	if len(messages) == request.Limit {
+		page.NextPageToken = strconv.Itoa(offset + len(messages))
+	}
+	return page, nil
+}
+
+func normalizeSessionMessages(messages []SessionMessage, index map[string]TranscriptEntry, window conversation.TimeWindow) ([]conversation.ConversationMessage, error) {
 	unified := make([]conversation.ConversationMessage, 0, len(messages))
 	for position, message := range messages {
 		role, supported := messageRole(message.Type)
@@ -94,16 +159,16 @@ func (p *Provider) Read(ctx context.Context, ref conversation.ConversationRef, s
 			continue
 		}
 		if strings.TrimSpace(message.UUID) == "" {
-			return conversation.UnifiedConversation{}, fmt.Errorf("Claude SDK message %d is missing uuid", position)
+			return nil, fmt.Errorf("Claude SDK message %d is missing uuid", position)
 		}
 		entry, exists := index[message.UUID]
 		if !exists {
-			return conversation.UnifiedConversation{}, fmt.Errorf("Claude SDK message uuid %q has no transcript timestamp", message.UUID)
+			return nil, fmt.Errorf("Claude SDK message uuid %q has no transcript timestamp", message.UUID)
 		}
 		if entry.IsSidechain || entry.HasToolResult || entry.ParentToolUseID != "" || message.ParentToolUseID != "" {
 			continue
 		}
-		if !scope.Window.Contains(entry.Timestamp) {
+		if !window.Contains(entry.Timestamp) {
 			continue
 		}
 		content := textContent(message.Message.Content)
@@ -112,19 +177,18 @@ func (p *Provider) Read(ctx context.Context, ref conversation.ConversationRef, s
 		}
 		unified = append(unified, conversation.ConversationMessage{MessageID: message.UUID, Role: role, Content: content, OccurredAt: entry.Timestamp})
 	}
-	if len(unified) == 0 {
-		return conversation.UnifiedConversation{}, fmt.Errorf("Claude session %q: %w", ref.ID, conversation.ErrNoMessagesInWindow)
+	return unified, nil
+}
+
+func decodeOffsetPageToken(token string) (int, error) {
+	if token == "" {
+		return 0, nil
 	}
-	normalized := conversation.UnifiedConversation{
-		ID:       ref.ID,
-		Source:   conversation.SourceClaudeCode,
-		Title:    ref.Title,
-		Messages: unified,
+	offset, err := strconv.Atoi(token)
+	if err != nil || offset < 0 {
+		return 0, fmt.Errorf("invalid Claude page token")
 	}
-	if err := normalized.ValidateMessageIdentity(); err != nil {
-		return conversation.UnifiedConversation{}, fmt.Errorf("unified Claude conversation: %w", err)
-	}
-	return normalized, nil
+	return offset, nil
 }
 
 func sessionTitle(session Session) string {
@@ -161,3 +225,4 @@ func textContent(blocks []ContentBlock) string {
 }
 
 var _ conversation.ConversationProvider = (*Provider)(nil)
+var _ conversation.PaginatedConversationProvider = (*Provider)(nil)
