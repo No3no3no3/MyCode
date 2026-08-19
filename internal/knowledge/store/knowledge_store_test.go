@@ -49,7 +49,7 @@ func TestMarkdownKnowledgeStoreApplySearchAndRead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	topicHits, err := store.Search(context.Background(), "update 死锁")
+	topicHits, err := store.Search(context.Background(), SearchRequest{Query: "update 死锁"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestMarkdownKnowledgeStoreApplySearchAndRead(t *testing.T) {
 		t.Fatalf("unexpected topic unit: %#v", unit)
 	}
 
-	projectHits, err := store.Search(context.Background(), "conversation reader")
+	projectHits, err := store.Search(context.Background(), SearchRequest{Query: "conversation reader"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestMarkdownKnowledgeStoreApplySearchAndRead(t *testing.T) {
 		t.Fatalf("unexpected project state: %#v", project)
 	}
 
-	projectUnitHits, err := store.Search(context.Background(), "pipeline 共享长期状态")
+	projectUnitHits, err := store.Search(context.Background(), SearchRequest{Query: "pipeline 共享长期状态"})
 	if err != nil {
 		t.Fatal(err)
 	}

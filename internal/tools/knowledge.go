@@ -20,25 +20,29 @@ func KnowledgeReadTools(store knowledgeStore.KnowledgeStore) []Definition {
 func NewSearchKnowledgeTool(store knowledgeStore.KnowledgeStore) Definition {
 	return Definition{
 		Name:        "search_knowledge",
-		Description: "Search the current project's long-term knowledge. Use the returned project or unit reference with read_project or read_unit for the authoritative content.",
+		Description: "Search the current project's long-term knowledge. Always preserve the user's original request in query. When the intent is clear, also provide concise distinctive keywords without question filler words; the search uses them for precise matching and falls back to broader recall. Use the returned project or unit reference with read_project or read_unit for the authoritative content.",
 		InputSchema: strictObjectSchema(map[string]any{
 			"query": map[string]any{
 				"type":        "string",
 				"minLength":   1,
-				"description": "Question or keywords to search for.",
+				"description": "The user's original search question or request.",
+			},
+			"keywords": map[string]any{
+				"type":        "array",
+				"minItems":    1,
+				"items":       map[string]any{"type": "string", "minLength": 1},
+				"description": "Optional concise search concepts extracted from query, without question filler words.",
 			},
 		}, []string{"query"}),
 		Run: func(ctx context.Context, raw json.RawMessage, _ Context) Result {
 			if store == nil {
 				return Error("knowledge store is required")
 			}
-			var input struct {
-				Query string `json:"query"`
-			}
+			var input knowledgeStore.SearchRequest
 			if err := json.Unmarshal(raw, &input); err != nil {
 				return Error(err.Error())
 			}
-			hits, err := store.Search(ctx, input.Query)
+			hits, err := store.Search(ctx, input)
 			if err != nil {
 				return Error(err.Error())
 			}

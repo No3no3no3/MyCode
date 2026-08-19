@@ -9,8 +9,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 )
+
+const maxCapturedStderrBytes = 16 * 1024
 
 // AppServerClient 管理 Codex App Server 子进程，并通过标准输入输出发送 JSON-RPC 消息。
 type AppServerClient struct {
@@ -18,10 +21,15 @@ type AppServerClient struct {
 	stdin   io.WriteCloser
 	encoder *json.Encoder
 	decoder *json.Decoder
+	stderr  *cappedBuffer
 
-	// 同一时间只允许一个 RPC 请求读写共享的数据流；Close 只执行一次。
+	// rpcMu 串行化请求 ID 分配和 stdin 写入；stdout 只由 readResponses 读取。
 	rpcMu     sync.Mutex
 	nextID    int64
+	stateMu   sync.Mutex
+	pending   map[int64]chan rpcEnvelope
+	terminal  error
+	done      chan struct{}
 	closeOnce sync.Once
 }
 
@@ -45,7 +53,8 @@ func startAppServerClient(ctx context.Context, cmd *exec.Cmd) (*AppServerClient,
 		_ = stdin.Close()
 		return nil, fmt.Errorf("open Codex app-server stdout: %w", err)
 	}
-	cmd.Stderr = io.Discard
+	stderr := &cappedBuffer{}
+	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
 		return nil, fmt.Errorf("start Codex app-server: %w", err)
@@ -56,7 +65,11 @@ func startAppServerClient(ctx context.Context, cmd *exec.Cmd) (*AppServerClient,
 		stdin:   stdin,
 		encoder: json.NewEncoder(stdin),
 		decoder: json.NewDecoder(bufio.NewReader(stdout)),
+		stderr:  stderr,
+		pending: make(map[int64]chan rpcEnvelope),
+		done:    make(chan struct{}),
 	}
+	go client.readResponses()
 	// 先发送 initialize 请求，再发送 initialized 通知，完成协议初始化。
 	var initialized json.RawMessage
 	if err := client.call(ctx, "initialize", map[string]any{
@@ -149,6 +162,7 @@ func (c *AppServerClient) Close() error {
 	}
 	var closeErr error
 	c.closeOnce.Do(func() {
+		c.finish(errors.New("Codex app-server client is closed"))
 		if c.stdin != nil {
 			closeErr = c.stdin.Close()
 		}
@@ -165,6 +179,84 @@ func (c *AppServerClient) Close() error {
 		}
 	})
 	return closeErr
+}
+
+// readResponses 是 stdout 的唯一读取者。它将响应按请求 ID 分发，使 call 可以在等待响应时响应 context 取消。
+func (c *AppServerClient) readResponses() {
+	for {
+		var envelope rpcEnvelope
+		if err := c.decoder.Decode(&envelope); err != nil {
+			c.finish(fmt.Errorf("read Codex app-server response: %w", err))
+			return
+		}
+		var requestID int64
+		if len(envelope.ID) == 0 || json.Unmarshal(envelope.ID, &requestID) != nil {
+			continue
+		}
+		c.stateMu.Lock()
+		response, exists := c.pending[requestID]
+		if exists {
+			delete(c.pending, requestID)
+		}
+		c.stateMu.Unlock()
+		if exists {
+			response <- envelope
+		}
+	}
+}
+
+func (c *AppServerClient) finish(err error) {
+	if err == nil {
+		return
+	}
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	if c.terminal != nil {
+		return
+	}
+	c.terminal = err
+	c.pending = make(map[int64]chan rpcEnvelope)
+	close(c.done)
+}
+
+func (c *AppServerClient) withStderr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if c == nil || c.stderr == nil {
+		return err
+	}
+	if text := c.stderr.String(); text != "" {
+		return fmt.Errorf("%w; Codex app-server stderr: %s", err, text)
+	}
+	return err
+}
+
+func (c *AppServerClient) registerPending(requestID int64, response chan rpcEnvelope) error {
+	c.stateMu.Lock()
+	if c.terminal != nil {
+		err := c.terminal
+		c.stateMu.Unlock()
+		return c.withStderr(err)
+	}
+	c.pending[requestID] = response
+	c.stateMu.Unlock()
+	return nil
+}
+
+func (c *AppServerClient) unregisterPending(requestID int64, response chan rpcEnvelope) {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	if c.pending[requestID] == response {
+		delete(c.pending, requestID)
+	}
+}
+
+func (c *AppServerClient) terminalError() error {
+	c.stateMu.Lock()
+	err := c.terminal
+	c.stateMu.Unlock()
+	return c.withStderr(err)
 }
 
 // rpcEnvelope 表示 App Server 返回的 JSON-RPC 响应外层结构。
@@ -194,50 +286,93 @@ func (c *AppServerClient) call(ctx context.Context, method string, params any, r
 		return err
 	}
 	c.rpcMu.Lock()
-	defer c.rpcMu.Unlock()
-
+	if err := ctx.Err(); err != nil {
+		c.rpcMu.Unlock()
+		return err
+	}
 	c.nextID++
 	requestID := c.nextID
+	response := make(chan rpcEnvelope, 1)
+	if err := c.registerPending(requestID, response); err != nil {
+		c.rpcMu.Unlock()
+		return fmt.Errorf("send %s request: %w", method, err)
+	}
 	if err := c.encoder.Encode(map[string]any{
 		"id":     requestID,
 		"method": method,
 		"params": params,
 	}); err != nil {
+		c.unregisterPending(requestID, response)
+		c.rpcMu.Unlock()
 		return fmt.Errorf("send %s request: %w", method, err)
 	}
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
+	c.rpcMu.Unlock()
+	defer c.unregisterPending(requestID, response)
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case envelope := <-response:
+		return decodeResponse(method, envelope, result)
+	case <-c.done:
+		select {
+		case envelope := <-response:
+			return decodeResponse(method, envelope, result)
+		default:
+			return fmt.Errorf("read %s response: %w", method, c.terminalError())
 		}
-		var envelope rpcEnvelope
-		if err := c.decoder.Decode(&envelope); err != nil {
-			return fmt.Errorf("read %s response: %w", method, err)
-		}
-		var id int64
-		if len(envelope.ID) == 0 || json.Unmarshal(envelope.ID, &id) != nil || id != requestID {
-			continue
-		}
-		if envelope.Error != nil {
-			return envelope.Error
-		}
-		if result == nil {
-			return nil
-		}
-		if err := json.Unmarshal(envelope.Result, result); err != nil {
-			return fmt.Errorf("decode %s response: %w", method, err)
-		}
+	}
+}
+
+func decodeResponse(method string, envelope rpcEnvelope, result any) error {
+	if envelope.Error != nil {
+		return envelope.Error
+	}
+	if result == nil {
 		return nil
 	}
+	if err := json.Unmarshal(envelope.Result, result); err != nil {
+		return fmt.Errorf("decode %s response: %w", method, err)
+	}
+	return nil
 }
 
 // notify 发送不需要响应的 JSON-RPC 通知。
 func (c *AppServerClient) notify(method string, params any) error {
 	c.rpcMu.Lock()
 	defer c.rpcMu.Unlock()
+	if err := c.terminalError(); err != nil {
+		return fmt.Errorf("send %s notification: %w", method, err)
+	}
 	return c.encoder.Encode(map[string]any{
 		"method": method,
 		"params": params,
 	})
+}
+
+// cappedBuffer 保存有限大小的 stderr，避免异常子进程无限占用内存。
+type cappedBuffer struct {
+	mu   sync.Mutex
+	data []byte
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	remaining := maxCapturedStderrBytes - len(b.data)
+	if remaining > 0 {
+		if remaining > len(p) {
+			remaining = len(p)
+		}
+		b.data = append(b.data, p[:remaining]...)
+	}
+	return len(p), nil
+}
+
+func (b *cappedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.TrimSpace(string(b.data))
 }
 
 // appServerThread 是 thread/list 和 thread/read 返回的原始 JSON 会话结构。

@@ -162,6 +162,7 @@ func BuildConversationTurns(conversation UnifiedConversation) ([]ConversationTur
 	return turns, nil
 }
 
+// BuildDefaultConversationWindows 创建由完整的“用户-助手”轮次（Turns）组成的滑动窗口，并保留末尾可能存在的剩余片段
 func BuildDefaultConversationWindows(conversation UnifiedConversation) ([]ConversationWindow, error) {
 	return BuildConversationWindowsWithRuneLimit(conversation, DefaultTurnWindowSize, DefaultTurnWindowOverlap, DefaultTurnWindowRunes)
 }

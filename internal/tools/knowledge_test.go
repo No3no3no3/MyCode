@@ -27,9 +27,11 @@ func TestKnowledgeReadToolsExecuteStoreOperations(t *testing.T) {
 	}
 	registry := NewRegistry(KnowledgeReadTools(stub), Metadata{})
 
-	searchResult := registry.Execute(context.Background(), "search_knowledge", map[string]any{"query": "update 为什么死锁"}, Context{})
-	if !searchResult.OK || stub.searchQuery != "update 为什么死锁" {
-		t.Fatalf("unexpected search result: %#v, query=%q", searchResult, stub.searchQuery)
+	searchResult := registry.Execute(context.Background(), "search_knowledge", map[string]any{
+		"query": "update 为什么死锁", "keywords": []string{"update", "死锁"},
+	}, Context{})
+	if !searchResult.OK || stub.searchRequest.Query != "update 为什么死锁" || len(stub.searchRequest.Keywords) != 2 {
+		t.Fatalf("unexpected search result: %#v, request=%#v", searchResult, stub.searchRequest)
 	}
 	var hits []knowledgeStore.KnowledgeHit
 	if err := json.Unmarshal([]byte(searchResult.Output), &hits); err != nil {
@@ -78,7 +80,7 @@ func TestKnowledgeReadToolsReturnStoreErrors(t *testing.T) {
 }
 
 type stubKnowledgeStore struct {
-	searchQuery   string
+	searchRequest knowledgeStore.SearchRequest
 	searchHits    []knowledgeStore.KnowledgeHit
 	searchErr     error
 	projectRef    knowledgeStore.ProjectRef
@@ -90,8 +92,8 @@ type stubKnowledgeStore struct {
 	readUnitCalls int
 }
 
-func (s *stubKnowledgeStore) Search(_ context.Context, query string) ([]knowledgeStore.KnowledgeHit, error) {
-	s.searchQuery = query
+func (s *stubKnowledgeStore) Search(_ context.Context, request knowledgeStore.SearchRequest) ([]knowledgeStore.KnowledgeHit, error) {
+	s.searchRequest = request
 	return s.searchHits, s.searchErr
 }
 

@@ -88,6 +88,7 @@ func DefaultSidecarPath() (string, error) {
 	}
 
 	candidates := []string{}
+	// os.Executable 获取当前正在运行的程序本身的路径
 	if executable, err := os.Executable(); err == nil {
 		if resolved, resolveErr := filepath.EvalSymlinks(executable); resolveErr == nil {
 			executable = resolved

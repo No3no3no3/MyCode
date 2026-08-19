@@ -18,8 +18,8 @@ type ProviderLoader func(context.Context) (ConversationProvider, io.Closer, erro
 // external readers do not prevent ordinary MyCode chat from starting.
 type ConversationService struct {
 	mu        sync.Mutex
-	loaders   map[ConversationSource]ProviderLoader
-	providers map[ConversationSource]ConversationProvider
+	loaders   map[ConversationSource]ProviderLoader       // 注册 ProviderLoader
+	providers map[ConversationSource]ConversationProvider // 缓存 懒加载
 	refs      map[string]ConversationRef
 	closers   []io.Closer
 	closed    bool
@@ -37,6 +37,7 @@ func NewConversationService(loaders map[ConversationSource]ProviderLoader) (*Con
 		if loader == nil {
 			return nil, fmt.Errorf("conversation provider loader for %q is required", source)
 		}
+		// 复制， map直接赋值是引用，避免外部修改
 		copy[source] = loader
 	}
 	return &ConversationService{
@@ -71,6 +72,7 @@ func (s *ConversationService) Close() error {
 	return closeErr
 }
 
+// 列举所有在查询范围的会话
 func (s *ConversationService) List(ctx context.Context, query ConversationQuery) ([]ConversationRef, error) {
 	if s == nil {
 		return nil, fmt.Errorf("conversation service is required")

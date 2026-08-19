@@ -134,10 +134,7 @@ const unitResolverPrompt = `你是个人 AI 对话知识库的 Topic Unit Resolv
 - 新 Unit 必须给出简洁稳定的 H2 category 和 H3 unit_title。
 - 不生成 Markdown，不改写条目，不使用外部知识。只返回符合 Schema 的 JSON。`
 
-// Resolve performs deterministic exact H3 binding first. Only unresolved
-// Topic fragments are sent to one model call. Project fragments bypass Unit
-// semantics because the pipeline synthesizes one whole project state; Inbox
-// fragments use their exact destination/title as a temporary target.
+// Resolve 决定每个 Topic / Inbox Fragment 最终应该落到哪个 H2 / H3。 相同的合并最终指向同一 H3 的 Group
 func (r *UnitResolver) Resolve(ctx context.Context, fragments []UnitFragment, catalog KnowledgeCatalog) ([]UnitGroup, error) {
 	fragments, err := DeduplicateUnitFragments(fragments)
 	if err != nil {
@@ -180,6 +177,7 @@ func (r *UnitResolver) Resolve(ctx context.Context, fragments []UnitFragment, ca
 
 // resolveDeterministicFragments 先把能“确定归属”的碎片直接分组；
 // 只有 Topic 中无法唯一匹配已有知识单元的碎片，才交给后续模型做语义判断。
+// Todo 取消仅按 UnitTitle 的唯一精确绑定”→ 所有 Topic Fragment 都交给 Resolver 模型结合语义和 Catalog 消歧
 func resolveDeterministicFragments(fragments []UnitFragment, catalog KnowledgeCatalog) ([]UnitGroup, []UnitFragment) {
 	existingByKey := make(map[string][]ExistingUnitRef)
 	for _, existing := range catalog.ExistingUnits() {

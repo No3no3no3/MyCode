@@ -38,7 +38,7 @@ type KnowledgeUnit struct {
 }
 
 type KnowledgeStore interface {
-	Search(ctx context.Context, query string) ([]KnowledgeHit, error)
+	Search(ctx context.Context, request SearchRequest) ([]KnowledgeHit, error)
 	ReadProject(ctx context.Context, ref ProjectRef) (ProjectState, error)
 	ReadUnit(ctx context.Context, ref UnitRef) (KnowledgeUnit, error)
 	Apply(ctx context.Context, changes []MarkdownChangeSet) error
@@ -84,7 +84,7 @@ func (s *MarkdownKnowledgeStore) Close() error {
 	return s.search.Close()
 }
 
-func (s *MarkdownKnowledgeStore) Search(ctx context.Context, query string) ([]KnowledgeHit, error) {
+func (s *MarkdownKnowledgeStore) Search(ctx context.Context, request SearchRequest) ([]KnowledgeHit, error) {
 	if s == nil || s.search == nil {
 		return nil, fmt.Errorf("knowledge store is required")
 	}
@@ -93,7 +93,7 @@ func (s *MarkdownKnowledgeStore) Search(ctx context.Context, query string) ([]Kn
 	if s.closed {
 		return nil, ErrKnowledgeStoreClosed
 	}
-	return s.search.Search(ctx, query)
+	return s.search.Search(ctx, request)
 }
 
 func (s *MarkdownKnowledgeStore) ReadProject(ctx context.Context, ref ProjectRef) (ProjectState, error) {

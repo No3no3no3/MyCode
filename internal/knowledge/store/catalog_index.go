@@ -312,6 +312,7 @@ func buildCatalogFileRecord(root, relativePath string, info fs.FileInfo) (catalo
 	return buildCatalogFileRecordFromContents(relativePath, contents, stableInfo)
 }
 
+// readCatalogFileSnapshot 无锁实现文件一致性读取
 func readCatalogFileSnapshot(target string, initial fs.FileInfo) ([]byte, fs.FileInfo, error) {
 	before := initial
 	if before == nil {

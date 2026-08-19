@@ -50,7 +50,7 @@ type summarizerStub struct {
 
 func (s *summarizerStub) Summarize(_ context.Context, _ []conversation.UnifiedConversation, focus string) (conversation.ConversationSummary, error) {
 	s.focus = focus
-	return conversation.ConversationSummary{Summary: "摘要", KeyPoints: []string{}, Decisions: []string{}, NextSteps: []string{}, OpenQuestions: []string{}, Sources: []conversation.ConversationKey{}}, nil
+	return conversation.ConversationSummary{Summary: "摘要", KeyPoints: []string{}, Sources: []conversation.ConversationKey{}}, nil
 }
 
 func TestConversationAgentToolsListAndSummarizeByReference(t *testing.T) {

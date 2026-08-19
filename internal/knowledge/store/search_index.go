@@ -157,7 +157,7 @@ func (i *SearchIndex) replaceFile(ctx context.Context, filePath string, contents
 		if err != nil {
 			return fmt.Errorf("read search reference id for %q: %w", filePath, err)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO knowledge_fts(rowid, title, heading, content) VALUES (?, ?, ?, ?)`, rowID, tokenizeForIndex(record.documentTitle), tokenizeForIndex(record.heading()), tokenizeForIndex(record.body)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO knowledge_fts(rowid, title, heading, content) VALUES (?, ?, ?, ?)`, rowID, tokenizeForIndex(i.tokenizer, record.documentTitle), tokenizeForIndex(i.tokenizer, record.heading()), tokenizeForIndex(i.tokenizer, record.body)); err != nil {
 			return fmt.Errorf("insert full-text index for %q: %w", filePath, err)
 		}
 	}

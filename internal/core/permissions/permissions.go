@@ -12,6 +12,20 @@ import (
 	"mycode/internal/core/workspace"
 )
 
+/**
+权限分层
+1. 工作区内默认允许
+2.持久化权限  程序启动时通过 load() 读取permissions.json；
+	用户选择 allow_always 后，通过 persist() 写回磁盘。（会现在内存中先写入， 持久化失败也可以继续）
+3. 当前会话权限 存储在内存中
+
+文件访问流程
+是否在 cwd 内？
+是否被永久/临时拒绝？
+是否被永久/临时允许？
+是否有交互式 Prompt？
+*/
+
 type Kind string
 
 const (

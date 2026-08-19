@@ -12,12 +12,13 @@ import (
 	"strings"
 	"time"
 
-	"mycode/internal/tools/filereview"
 	"mycode/internal/core/workspace"
+	"mycode/internal/tools/filereview"
 )
 
 func Builtins(cwd string, permission PermissionManager) *Registry {
 	// 注册 MyCode 自带的基础工具。这里先只放内置工具；
+
 	// MCP 暴露出来的外部工具会在 main.go 里追加到同一个 registry。
 	definitions := []Definition{
 		listFilesTool(),
@@ -32,6 +33,7 @@ func Builtins(cwd string, permission PermissionManager) *Registry {
 	return NewRegistry(definitions, Metadata{})
 }
 
+// listFilesTool  列出工作区目录下的文件和目录
 func listFilesTool() Definition {
 	return Definition{
 		Name:        "list_files",
@@ -69,6 +71,7 @@ func listFilesTool() Definition {
 	}
 }
 
+// grepFilesTool  使用 ripgrep 在文件中搜索文本
 func grepFilesTool() Definition {
 	return Definition{
 		Name:        "grep_files",
@@ -104,6 +107,7 @@ func grepFilesTool() Definition {
 	}
 }
 
+// readFileTool 读取文本文件，支持 offset / limit
 func readFileTool() Definition {
 	return Definition{
 		Name:        "read_file",
@@ -162,10 +166,12 @@ func readFileTool() Definition {
 	}
 }
 
+// 写入完整文件内容，需要经过变更审核
 func writeFileTool() Definition {
 	return reviewedWriteTool("write_file", "Write a UTF-8 text file relative to the workspace root.")
 }
 
+// 修改文件内容，需要经过变更审核
 func modifyFileTool() Definition {
 	return reviewedWriteTool("modify_file", "Replace a file with reviewed content so the user can approve the diff first.")
 }
@@ -192,6 +198,7 @@ func reviewedWriteTool(name, description string) Definition {
 	}
 }
 
+// editFileTool  精确替换文件内容
 func editFileTool() Definition {
 	return Definition{
 		Name:        "edit_file",
@@ -228,6 +235,7 @@ func editFileTool() Definition {
 	}
 }
 
+// patchFileTool  批量替换文件内容
 func patchFileTool() Definition {
 	return Definition{
 		Name:        "patch_file",
@@ -283,6 +291,7 @@ func patchFileTool() Definition {
 	}
 }
 
+// runCommandTool  执行允许列表中的开发命令
 func runCommandTool() Definition {
 	return Definition{
 		Name:        "run_command",

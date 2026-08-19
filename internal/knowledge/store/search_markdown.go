@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	knowledge "mycode/internal/knowledge/markdown"
@@ -143,12 +142,7 @@ func searchMarkdownFence(line string) (byte, int, bool) {
 	return line[0], length, length >= 3
 }
 
-func tokenizeForIndex(value string) string {
-	return strings.Join(searchTerms(value, false), " ")
-}
-
-func buildMatchQuery(value string) string {
-	terms := searchTerms(value, true)
+func buildMatchQuery(terms []string, requireAll bool) string {
 	if len(terms) == 0 {
 		return ""
 	}
@@ -156,65 +150,11 @@ func buildMatchQuery(value string) string {
 	for _, term := range terms {
 		quoted = append(quoted, `"`+term+`"`)
 	}
-	return strings.Join(quoted, " OR ")
-}
-
-// searchTerms keeps Latin words and emits CJK bigrams. Applying the same
-// transformation to source and query lets short terms such as “死锁” match
-// without requiring an AI tokenizer.
-func searchTerms(value string, unique bool) []string {
-	result := make([]string, 0)
-	seen := make(map[string]struct{})
-	appendTerm := func(term string) {
-		if term == "" {
-			return
-		}
-		if unique {
-			if _, exists := seen[term]; exists {
-				return
-			}
-			seen[term] = struct{}{}
-		}
-		result = append(result, term)
+	separator := " OR "
+	if requireAll {
+		separator = " AND "
 	}
-
-	var latin strings.Builder
-	cjk := make([]rune, 0)
-	flushLatin := func() {
-		appendTerm(strings.ToLower(latin.String()))
-		latin.Reset()
-	}
-	flushCJK := func() {
-		if len(cjk) == 1 {
-			appendTerm(string(cjk))
-		} else {
-			for index := 0; index+1 < len(cjk); index++ {
-				appendTerm(string(cjk[index : index+2]))
-			}
-		}
-		cjk = cjk[:0]
-	}
-
-	for _, character := range value {
-		switch {
-		case isCJK(character):
-			flushLatin()
-			cjk = append(cjk, character)
-		case unicode.IsLetter(character) || unicode.IsDigit(character):
-			flushCJK()
-			latin.WriteRune(unicode.ToLower(character))
-		default:
-			flushLatin()
-			flushCJK()
-		}
-	}
-	flushLatin()
-	flushCJK()
-	return result
-}
-
-func isCJK(character rune) bool {
-	return unicode.In(character, unicode.Han)
+	return strings.Join(quoted, separator)
 }
 
 func readMarkdownSection(root, filePath, h2, h3 string) (string, error) {

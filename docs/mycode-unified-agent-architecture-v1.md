@@ -382,10 +382,11 @@ Agent
   -> list_ai_conversations
   -> summarize_ai_conversations
   -> 工具内部读取并压缩
+  -> 只返回 summary、key_points、sources
   -> 不生成 Proposal，不修改知识库
 ```
 
-“总结一下”默认走普通总结；“整理进知识库”才走 Plan；只有用户明确要求更新时才 Commit。
+“总结一下”默认走普通总结；它只做信息压缩，不提取 Decision、Task、Progress、OpenQuestion。“整理进知识库”才走包含状态判断和知识结构化的 Plan；只有用户明确要求更新时才 Commit。
 
 ### 9.4 预览、修改后提交
 

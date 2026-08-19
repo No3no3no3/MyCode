@@ -25,7 +25,7 @@ func TestSearchMatchesBodyWithoutTitleOrHeadingTerms(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = index.Close() })
 
-	hits, err := index.Search(context.Background(), "update 为什么会造成死锁问题呢")
+	hits, err := index.Search(context.Background(), SearchRequest{Query: "update 为什么会造成死锁问题呢"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,6 +39,62 @@ func TestSearchMatchesBodyWithoutTitleOrHeadingTerms(t *testing.T) {
 	}
 	if stored.Valid && stored.String != "" {
 		t.Fatalf("contentless FTS table returned stored body: %q", stored.String)
+	}
+}
+
+func TestSearchUsesProvidedKeywordsForStrictThenRelaxedMatching(t *testing.T) {
+	root, _ := writeSearchTopic(t, `# Database
+
+## Operations
+
+### Combined
+
+alpha beta
+
+### Alpha only
+
+alpha
+
+### Beta only
+
+beta
+`)
+	index, err := OpenSearchIndex(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = index.Close() })
+
+	hits, err := index.Search(context.Background(), SearchRequest{
+		Query: "why do alpha and beta interact?", Keywords: []string{"alpha", "beta"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 3 {
+		t.Fatalf("result count = %d, want 3: %#v", len(hits), hits)
+	}
+	if hits[0].Title != "Combined" {
+		t.Fatalf("strict keyword match was not first: %#v", hits)
+	}
+	if hits[1].Title == "Combined" || hits[2].Title == "Combined" {
+		t.Fatalf("strict result was duplicated by relaxed fallback: %#v", hits)
+	}
+}
+
+func TestSearchRequestTermsPreferKeywords(t *testing.T) {
+	tokenizer, err := NewGSESearchTokenizer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	terms, hasKeywords := requestSearchTerms(tokenizer, SearchRequest{
+		Query: "update 为什么会造成死锁？", Keywords: []string{"update", "死锁"},
+	})
+	if !hasKeywords {
+		t.Fatal("provided keywords were not recognized")
+	}
+	if got := buildMatchQuery(terms, true); got != `"update" AND "死锁"` {
+		t.Fatalf("strict match query = %q", got)
 	}
 }
 
@@ -81,14 +137,14 @@ stablekeyword
 		t.Fatal(err)
 	}
 
-	oldHits, err := index.Search(context.Background(), "oldkeyword")
+	oldHits, err := index.Search(context.Background(), SearchRequest{Query: "oldkeyword"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(oldHits) != 0 {
 		t.Fatalf("stale body remained searchable: %#v", oldHits)
 	}
-	newHits, err := index.Search(context.Background(), "newkeyword")
+	newHits, err := index.Search(context.Background(), SearchRequest{Query: "newkeyword"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +185,7 @@ func TestSearchIndexesProjectStateSections(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = index.Close() })
 
-	hits, err := index.Search(context.Background(), "conversation reader")
+	hits, err := index.Search(context.Background(), SearchRequest{Query: "conversation reader"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +204,7 @@ func TestSearchRemovesDeletedMarkdownFile(t *testing.T) {
 	if err := os.Remove(notePath); err != nil {
 		t.Fatal(err)
 	}
-	hits, err := index.Search(context.Background(), "deletedkeyword")
+	hits, err := index.Search(context.Background(), SearchRequest{Query: "deletedkeyword"})
 	if err != nil {
 		t.Fatal(err)
 	}

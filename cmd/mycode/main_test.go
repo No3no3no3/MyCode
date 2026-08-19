@@ -61,6 +61,7 @@ func TestRunWithoutRuntimeConfigUsesErrorModel(t *testing.T) {
 	}
 	os.Stdin = read
 	os.Stdout = outWrite
+	// 先保存原来的os stdin , stdout,  run()用的 os stdin stdout, 测试时候替换全局的os stdin stdout, 结束时候必须复原 ， 防止后续测试报错
 	defer func() {
 		os.Stdin = stdin
 		os.Stdout = stdout

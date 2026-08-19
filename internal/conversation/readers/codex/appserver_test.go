@@ -4,10 +4,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestAppServerClientInitializesAndUsesV2ThreadMethods(t *testing.T) {
@@ -56,27 +60,73 @@ func TestAppServerClientInitializesAndUsesV2ThreadMethods(t *testing.T) {
 	}
 }
 
+func TestAppServerClientReturnsWhenRequestContextIsCanceled(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAppServerHelperProcess$")
+	cmd.Env = append(os.Environ(), "MYCODE_CODEX_HELPER=stall")
+	client, err := startAppServerClient(context.Background(), cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := client.ListThreads(ctx, ListThreadsRequest{Limit: 1})
+		result <- err
+	}()
+
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("ListThreads error = %v, want context deadline exceeded", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ListThreads did not return after its context was canceled")
+	}
+}
+
+func TestAppServerClientIncludesStderrInTransportErrors(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAppServerHelperProcess$")
+	cmd.Env = append(os.Environ(), "MYCODE_CODEX_HELPER=stderr")
+	client, err := startAppServerClient(context.Background(), cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+
+	_, err = client.ListThreads(context.Background(), ListThreadsRequest{Limit: 1})
+	if err == nil || !strings.Contains(err.Error(), "simulated app-server failure") {
+		t.Fatalf("ListThreads error = %v, want captured stderr", err)
+	}
+}
+
 func TestAppServerHelperProcess(t *testing.T) {
-	if os.Getenv("MYCODE_CODEX_HELPER") != "1" {
+	mode := os.Getenv("MYCODE_CODEX_HELPER")
+	if mode == "" {
 		return
 	}
 	decoder := json.NewDecoder(bufio.NewReader(os.Stdin))
 	encoder := json.NewEncoder(os.Stdout)
-
-	initialize := decodeHelperRequest(t, decoder)
-	if initialize.JSONRPC != "" || initialize.Method != "initialize" || initialize.ID == nil {
-		t.Fatalf("unexpected initialize request: %#v", initialize)
+	initializeHelper(t, decoder, encoder)
+	if mode == "stall" {
+		request := decodeHelperRequest(t, decoder)
+		if request.Method != "thread/list" {
+			t.Fatalf("unexpected stalled request: %#v", request)
+		}
+		for {
+			time.Sleep(time.Second)
+		}
 	}
-	writeHelperResponse(t, encoder, initialize.ID, map[string]any{
-		"codexHome":      "/tmp/codex",
-		"platformFamily": "unix",
-		"platformOs":     "linux",
-		"userAgent":      "test",
-	})
-
-	initialized := decodeHelperRequest(t, decoder)
-	if initialized.JSONRPC != "" || initialized.Method != "initialized" || initialized.ID != nil {
-		t.Fatalf("unexpected initialized notification: %#v", initialized)
+	if mode == "stderr" {
+		request := decodeHelperRequest(t, decoder)
+		if request.Method != "thread/list" {
+			t.Fatalf("unexpected failing request: %#v", request)
+		}
+		_, _ = fmt.Fprintln(os.Stderr, "simulated app-server failure")
+		time.Sleep(25 * time.Millisecond)
+		return
 	}
 
 	list := decodeHelperRequest(t, decoder)
@@ -138,6 +188,25 @@ func TestAppServerHelperProcess(t *testing.T) {
 		}},
 		"nextCursor": "older-turns",
 	})
+}
+
+func initializeHelper(t *testing.T, decoder *json.Decoder, encoder *json.Encoder) {
+	t.Helper()
+	initialize := decodeHelperRequest(t, decoder)
+	if initialize.JSONRPC != "" || initialize.Method != "initialize" || initialize.ID == nil {
+		t.Fatalf("unexpected initialize request: %#v", initialize)
+	}
+	writeHelperResponse(t, encoder, initialize.ID, map[string]any{
+		"codexHome":      "/tmp/codex",
+		"platformFamily": "unix",
+		"platformOs":     "linux",
+		"userAgent":      "test",
+	})
+
+	initialized := decodeHelperRequest(t, decoder)
+	if initialized.JSONRPC != "" || initialized.Method != "initialized" || initialized.ID != nil {
+		t.Fatalf("unexpected initialized notification: %#v", initialized)
+	}
 }
 
 type helperRequest struct {

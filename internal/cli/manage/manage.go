@@ -13,6 +13,7 @@ import (
 	"mycode/internal/ui/session"
 )
 
+// Handle 处理启动命令参数并返回结果、是否已处理以及错误信息。
 func Handle(ctx context.Context, cwd string, argv []string) (string, bool, error) {
 	if len(argv) == 0 {
 		return "", false, nil

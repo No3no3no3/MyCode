@@ -204,6 +204,7 @@ type markdownHeading struct {
 	line  int
 }
 
+// parseCatalogMarkdown 把一篇 Markdown 笔记解析成“目录结构 + Unit 列表 + 每个 Unit3 的正文”
 func parseCatalogMarkdown(filePath, content string) (parsedCatalogNote, error) {
 	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
 	headings := scanMarkdownHeadings(lines)

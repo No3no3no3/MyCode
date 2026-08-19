@@ -155,6 +155,7 @@ summarize_ai_conversations
   -> 输入 ConversationSelection + focus
   -> Application 层 LoadSelection 后分窗摘要和汇总
   -> 只向 Agent 返回压缩摘要
+  -> 只输出 summary、key_points、sources，不判断 Decision、Task、Progress、OpenQuestion
 
 plan_knowledge_proposal
   -> 输入 ConversationSelection
@@ -177,6 +178,8 @@ type ConversationSelection struct {
 ```
 
 Agent 可以根据轻量列表自动选择一个或多个 Key；标题或目录无法可靠对应用户所说项目时，应展示候选并让用户确认。
+
+普通 Summary 只负责信息压缩。`focus` 可以让模型围绕“讨论了什么”“哪些方案被提及”等角度组织正文，但不会改变输出契约，也不能把建议或可能选项提升为项目决定和任务。强语义状态的提取、证据判断和结构化只属于 `KnowledgeAssimilation.Plan`。
 
 `page_token` 对 Agent 完全不透明。Codex Provider 在其中保存 App Server 的 Turn cursor，并通过 `thread/turns/list` 从最新 Turn 向前读取，越过 `Window.Start` 后停止；Claude Provider 在其中保存 Agent SDK 的 message offset，并将固定 `limit` 和 offset 传给 `getSessionMessages`。两种来源共享 Conversation Service 的分页接口，但各自解释 token。
 

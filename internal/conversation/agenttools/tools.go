@@ -21,7 +21,7 @@ func ConversationReadTools(reader ConversationReader) []tools.Definition {
 func ConversationSummaryTool(reader ConversationReader, summarizer conversation.ConversationSummarizer) tools.Definition {
 	return tools.Definition{
 		Name:        "summarize_ai_conversations",
-		Description: "Summarize selected AI conversations for ordinary chat without creating a knowledge proposal or modifying the knowledge base. Select conversation source and id values from list_ai_conversations first.",
+		Description: "Compress selected AI conversations into an ordinary summary and key points. This tool does not classify project decisions, tasks, progress, or open questions and does not create a knowledge proposal or modify the knowledge base. Use focus to emphasize an aspect while preserving the source's uncertainty. Select conversation source and id values from list_ai_conversations first.",
 		InputSchema: strictObjectSchema(map[string]any{
 			"conversations": map[string]any{"type": "array", "minItems": 1, "items": conversationKeySchema()},
 			"window":        timeWindowSchema(),
