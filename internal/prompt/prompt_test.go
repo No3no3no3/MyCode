@@ -38,15 +38,20 @@ func TestBuildIncludesMCPAndClaudeFiles(t *testing.T) {
 	}
 }
 
-func TestBuildIncludesTypeScriptParityBehaviorRules(t *testing.T) {
+func TestBuildIncludesCoreAgentBehaviorRules(t *testing.T) {
 	now := time.Date(2026, time.August, 16, 9, 30, 0, 0, time.FixedZone("CST", 8*60*60))
 	out := Build(context.Background(), Args{CWD: t.TempDir(), Now: now})
 	for _, want := range []string{
-		"Current date and time: 2026-08-16T09:30:00+08:00",
+		"terminal coding and project-knowledge assistant",
+		"For explanation, review, diagnosis, or status requests",
+		"Session start date and time: 2026-08-16T09:30:00+08:00",
 		"Timezone: CST",
 		"If a missing preference would materially change the result",
 		"When using read_file, pay attention to the header fields",
-		"Do not stop after a progress update",
+		"search_knowledge",
+		"commit_knowledge_proposal only when the user explicitly asks",
+		"Agent turn-control protocol",
+		"Do not stop after a <progress> update",
 		"Prefer <final> for complete answers",
 	} {
 		if !strings.Contains(out, want) {
