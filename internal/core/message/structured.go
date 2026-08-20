@@ -8,6 +8,7 @@ import (
 )
 
 // StructuredGenerator produces JSON constrained by a caller-provided schema.
+// Implementations must support concurrent GenerateStructured calls.
 // Model refusals and truncated generations are returned as explicit response
 // statuses; request, transport, and protocol failures are returned as errors.
 type StructuredGenerator interface {

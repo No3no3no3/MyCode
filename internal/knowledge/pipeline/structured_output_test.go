@@ -5,18 +5,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"mycode/internal/core/message"
 )
 
 type fakeStructuredGenerator struct {
+	mu        sync.Mutex
 	responses []message.StructuredResponse
 	errors    []error
 	requests  []message.StructuredRequest
 }
 
 func (f *fakeStructuredGenerator) GenerateStructured(_ context.Context, request message.StructuredRequest) (message.StructuredResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
 	f.requests = append(f.requests, request)
 	if err := request.Validate(); err != nil {
 		return message.StructuredResponse{}, fmt.Errorf("invalid structured request: %w", err)

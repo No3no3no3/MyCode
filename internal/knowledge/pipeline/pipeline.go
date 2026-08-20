@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -12,16 +11,17 @@ import (
 )
 
 type KnowledgePipeline struct {
-	root            string
-	structurer      *Structurer
-	resolver        *UnitResolver
-	projectResolver *ProjectResolver
-	stateResolver   *ProjectStateResolver
-	topic           *TopicUnitComposer
-	project         *ProjectStateSynthesizer
-	reviser         *ProposalReviser
-	store           knowledgeStore.KnowledgeStore
-	closeStore      func() error
+	root                 string
+	structurer           ConversationStructurer
+	structureConcurrency int
+	resolver             *UnitResolver
+	projectResolver      *ProjectResolver
+	stateResolver        *ProjectStateResolver
+	topic                *TopicUnitComposer
+	project              *ProjectStateSynthesizer
+	reviser              *ProposalReviser
+	store                knowledgeStore.KnowledgeStore
+	closeStore           func() error
 }
 
 type KnowledgeProposal struct {
@@ -105,7 +105,8 @@ func newKnowledgePipeline(root string, generator message.StructuredGenerator, ba
 		return nil, err
 	}
 	return &KnowledgePipeline{
-		root: filepath.Clean(root), structurer: structurer, resolver: resolver, projectResolver: projectResolver,
+		root: filepath.Clean(root), structurer: structurer, structureConcurrency: defaultStructureConcurrency,
+		resolver: resolver, projectResolver: projectResolver,
 		stateResolver: stateResolver, topic: topic, project: project, reviser: reviser, store: backend,
 	}, nil
 }
@@ -195,7 +196,7 @@ func (p *KnowledgePipeline) plan(ctx context.Context, conversations []UnifiedCon
 	}
 	catalog := knowledgeIndex.Catalog()
 	corpus := NewBatchCorpus()
-	fragments := make([]UnitFragment, 0)
+	structureJobs := make([]structureWindowJob, 0)
 	for conversationIndex, conversation := range conversations {
 		if _, err := corpus.AddConversation(conversation); err != nil {
 			return KnowledgePipelineResult{}, fmt.Errorf("conversations[%d]: %w", conversationIndex, err)
@@ -205,15 +206,16 @@ func (p *KnowledgePipeline) plan(ctx context.Context, conversations []UnifiedCon
 			return KnowledgePipelineResult{}, fmt.Errorf("conversations[%d] windows: %w", conversationIndex, err)
 		}
 		for windowIndex, window := range windows {
-			items, err := p.structurer.Structure(ctx, window)
-			if errors.Is(err, ErrNoUnitFragments) {
-				continue
-			}
-			if err != nil {
-				return KnowledgePipelineResult{}, fmt.Errorf("conversations[%d].windows[%d]: %w", conversationIndex, windowIndex, err)
-			}
-			fragments = append(fragments, items...)
+			structureJobs = append(structureJobs, structureWindowJob{
+				conversationIndex: conversationIndex,
+				windowIndex:       windowIndex,
+				window:            window,
+			})
 		}
+	}
+	fragments, err := p.structureWindows(ctx, structureJobs)
+	if err != nil {
+		return KnowledgePipelineResult{}, err
 	}
 	if len(fragments) == 0 {
 		return KnowledgePipelineResult{Fragments: []UnitFragment{}, Groups: []UnitGroup{}, ProjectGroups: []ProjectGroup{}, ChangeSets: []MarkdownChangeSet{}, Catalog: catalog}, nil
