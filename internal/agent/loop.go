@@ -29,9 +29,9 @@ func RunTurn(ctx context.Context, args Args) ([]message.Message, error) {
 	}
 
 	messages := append([]message.Message(nil), args.Messages...)
-	emptyRetries := 0
-	recoverableThinkingRetries := 0
-	sawToolResult := false
+	emptyRetries := 0               //普通空响应重试次数
+	recoverableThinkingRetries := 0 // thinking 被中断后的恢复次数
+	sawToolResult := false          //当前 Turn 是否已经使用过工具
 	toolErrors := 0
 
 	pushContinuation := func(content string) {
@@ -50,9 +50,10 @@ func RunTurn(ctx context.Context, args Args) ([]message.Message, error) {
 			isEmpty := content == ""
 			// 处理模型返回的 progress 消息，识别“模型还没完成，只是在报进度”的文本，
 			if !isEmpty && shouldTreatAssistantAsProgress(next.Kind, content, sawToolResult) {
-				callProgress(args.OnProgressMessage, content)
+				callProgress(args.OnProgressMessage, content) // 进度消息回调
 				messages = append(messages, message.ProgressMessage(content))
 				if sawToolResult && next.Kind != message.ContentProgress {
+					// 使用过工具。 刚才的普通状态文本只是进度，不是最终回答。 继续执行具体工具、
 					pushContinuation("Continue from your progress update. You have already used tools in this turn, so treat plain status text as progress, not a final answer. Respond with the next concrete tool call, code change, or an explicit <final> answer only if the task is truly complete.")
 				} else {
 					pushContinuation("Continue immediately from your <progress> update with concrete tool calls, code changes, or an explicit <final> answer only if the task is complete.")
@@ -102,6 +103,7 @@ func RunTurn(ctx context.Context, args Args) ([]message.Message, error) {
 			return append(messages, message.AssistantMessage(content)), nil
 
 		case message.StepToolCalls:
+			// 处理模型返回的询问
 			if next.Content != "" && looksLikeClarifyingQuestion(next.Content) {
 				callAssistant(args.OnAssistant, next.Content)
 				return append(messages, message.AssistantMessage(next.Content)), nil

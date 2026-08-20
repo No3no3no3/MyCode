@@ -66,7 +66,9 @@ func run(ctx context.Context, argv []string) error {
 		return fmt.Errorf("construct conversation service: %w", err)
 	}
 	mcpResult := mcp.CreateBackedTools(ctx, cwd, runtime.MCPServers)
+	// 添加知识库搜索 ， 读取 工具
 	definitions := append(toolRegistry.List(), tools.KnowledgeReadTools(knowledgeBackend)...)
+	// 添加AI对话阅读工具
 	definitions = append(definitions, conversationAgentTools.ConversationReadTools(conversationService)...)
 	if runtimeErr == nil {
 		semanticModel, err := model.NewFromRuntime(runtime, tools.NewRegistry(nil, tools.Metadata{}))
@@ -91,7 +93,9 @@ func run(ctx context.Context, argv []string) error {
 			return fmt.Errorf("construct conversation summarizer: %w", err)
 		}
 		workspace := &knowledgePipeline.ProposalWorkspace{}
+		// 添加简单的会话总结工具
 		definitions = append(definitions, conversationAgentTools.ConversationSummaryTool(conversationService, summarizer))
+		// 添加会话沉淀为知识库工具， 提案 修改 提交
 		definitions = append(definitions, knowledgeAgentTools.KnowledgeAssimilationTools(conversationService, assimilation, workspace)...)
 	}
 	definitions = append(definitions, mcpResult.Tools...)
