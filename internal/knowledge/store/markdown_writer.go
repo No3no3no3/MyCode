@@ -10,8 +10,6 @@ import (
 	knowledge "mycode/internal/knowledge/markdown"
 )
 
-const MarkdownWriterVersion = "markdown-writer-v2"
-
 var ErrMarkdownRevisionConflict = errors.New("knowledge Markdown changed after it was loaded")
 
 type MarkdownChangeKind string
@@ -46,8 +44,6 @@ func NewMarkdownWriter(root string) (*MarkdownWriter, error) {
 	}
 	return &MarkdownWriter{root: filepath.Clean(root)}, nil
 }
-
-func (w *MarkdownWriter) Version() string { return MarkdownWriterVersion }
 
 // Apply stages and validates every file before replacing any target, so
 // malformed Markdown never replaces a valid note.
@@ -173,6 +169,7 @@ func mergeMarkdownChangeSets(changeSets []MarkdownChangeSet) (map[string]Markdow
 			merged[set.FilePath] = MarkdownChangeSet{FilePath: set.FilePath, BaseRevision: set.BaseRevision, CheckBaseRevision: set.CheckBaseRevision, Changes: []MarkdownChange{}}
 		}
 		current := merged[set.FilePath]
+		// 通过乐观锁的方式，避免基于的文件版本不同进行更改
 		if current.CheckBaseRevision != set.CheckBaseRevision || (current.CheckBaseRevision && current.BaseRevision != set.BaseRevision) {
 			return nil, nil, fmt.Errorf("change_sets[%d] has a conflicting base revision for %q", setIndex, set.FilePath)
 		}

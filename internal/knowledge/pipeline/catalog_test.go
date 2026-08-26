@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	knowledgeStore "mycode/internal/knowledge/store"
 )
 
 func TestKnowledgeCatalogKeepsTopicIdentityLightAndLoadsBodyOnDemand(t *testing.T) {
@@ -32,7 +34,7 @@ func TestKnowledgeCatalogKeepsTopicIdentityLightAndLoadsBodyOnDemand(t *testing.
 		t.Fatal(err)
 	}
 
-	catalog, err := ScanKnowledgeCatalog(root)
+	catalog, err := knowledgeStore.ScanKnowledgeCatalog(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,11 +48,11 @@ func TestKnowledgeCatalogKeepsTopicIdentityLightAndLoadsBodyOnDemand(t *testing.
 	if category.Units[0].ID == "" || category.Units[0].ID == category.Units[1].ID {
 		t.Fatalf("unstable unit ids: %#v", category.Units)
 	}
-	index, err := OpenKnowledgeIndex(root)
+	index, err := knowledgeStore.OpenKnowledgeIndex(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	loader, _ := NewKnowledgeLoader(index)
+	loader, _ := knowledgeStore.NewKnowledgeLoader(index)
 	loaded, changed, err := loader.LoadUnit(catalog.ExistingUnits()[0])
 	if err != nil || changed {
 		t.Fatalf("load selected unit: changed=%v err=%v", changed, err)
@@ -80,7 +82,7 @@ func TestScanKnowledgeCatalogRejectsDuplicateUnitAndInvalidHierarchy(t *testing.
 			if err := os.WriteFile(filepath.Join(root, "topics", "mysql.md"), []byte(content), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := ScanKnowledgeCatalog(root); err == nil {
+			if _, err := knowledgeStore.ScanKnowledgeCatalog(root); err == nil {
 				t.Fatal("expected catalog validation error")
 			}
 		})
@@ -88,7 +90,7 @@ func TestScanKnowledgeCatalogRejectsDuplicateUnitAndInvalidHierarchy(t *testing.
 }
 
 func TestScanKnowledgeCatalogAllowsMissingRoot(t *testing.T) {
-	catalog, err := ScanKnowledgeCatalog(filepath.Join(t.TempDir(), "missing"))
+	catalog, err := knowledgeStore.ScanKnowledgeCatalog(filepath.Join(t.TempDir(), "missing"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,11 +108,11 @@ func TestScanKnowledgeCatalogAssignsStableProjectID(t *testing.T) {
 	if err := os.WriteFile(path, []byte("# Knowledge Pipeline\n\n## 项目概述\n\n状态。\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	first, err := ScanKnowledgeCatalog(root)
+	first, err := knowledgeStore.ScanKnowledgeCatalog(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := ScanKnowledgeCatalog(root)
+	second, err := knowledgeStore.ScanKnowledgeCatalog(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,14 +158,14 @@ func TestScanKnowledgeCatalogParsesCompleteProjectState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	catalog, err := ScanKnowledgeCatalog(root)
+	catalog, err := knowledgeStore.ScanKnowledgeCatalog(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(catalog.Projects) != 1 {
 		t.Fatalf("unexpected projects: %#v", catalog.Projects)
 	}
-	index, err := OpenKnowledgeIndex(root)
+	index, err := knowledgeStore.OpenKnowledgeIndex(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +173,7 @@ func TestScanKnowledgeCatalogParsesCompleteProjectState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	loader, _ := NewKnowledgeLoader(index)
+	loader, _ := knowledgeStore.NewKnowledgeLoader(index)
 	loaded, changed, err := loader.LoadProject(ref)
 	if err != nil || changed {
 		t.Fatalf("load selected project: changed=%v err=%v", changed, err)

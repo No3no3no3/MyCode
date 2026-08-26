@@ -46,6 +46,7 @@ type KnowledgeIndex struct {
 	files map[string]catalogFileRecord
 }
 
+// 打开已有缓存，并拿磁盘上的 Markdown 文件与缓存做增量对账；缓存失效时自动修复。
 func OpenKnowledgeIndex(root string) (*KnowledgeIndex, error) {
 	if strings.TrimSpace(root) == "" {
 		return nil, fmt.Errorf("knowledge root is required")
@@ -156,36 +157,6 @@ func (i *KnowledgeIndex) ContentRevision(filePath string) string {
 		return ""
 	}
 	return i.files[filePath].ContentRevision
-}
-
-// RefreshPaths updates only files committed by the writer. If this save fails,
-// the next OpenKnowledgeIndex call repairs the stale cache from file metadata.
-func (i *KnowledgeIndex) RefreshPaths(filePaths []string) error {
-	if i == nil {
-		return fmt.Errorf("knowledge index is required")
-	}
-	seen := make(map[string]struct{}, len(filePaths))
-	for _, filePath := range filePaths {
-		if _, duplicate := seen[filePath]; duplicate {
-			continue
-		}
-		seen[filePath] = struct{}{}
-		target := filepath.Join(i.root, filepath.FromSlash(filePath))
-		info, err := os.Stat(target)
-		if errors.Is(err, os.ErrNotExist) {
-			delete(i.files, filePath)
-			continue
-		}
-		if err != nil {
-			return fmt.Errorf("stat catalog file %q: %w", filePath, err)
-		}
-		record, err := buildCatalogFileRecord(i.root, filePath, info)
-		if err != nil {
-			return err
-		}
-		i.files[filePath] = record
-	}
-	return i.save()
 }
 
 func (i *KnowledgeIndex) replaceRecord(record catalogFileRecord) error {
@@ -407,12 +378,6 @@ func validateCatalogFileRecord(record catalogFileRecord) error {
 func contentRevision(contents []byte) string {
 	digest := sha256.Sum256(contents)
 	return "sha256:" + hex.EncodeToString(digest[:])
-}
-
-// ContentRevision returns the revision format shared by readers, writers and
-// Pipeline compatibility code.
-func ContentRevision(contents []byte) string {
-	return contentRevision(contents)
 }
 
 func topicResolverRevision(entry TopicCatalogEntry) string {

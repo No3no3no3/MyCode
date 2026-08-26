@@ -2,10 +2,7 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -93,11 +90,11 @@ func (i *SearchIndex) syncLocked(ctx context.Context) error {
 		if exists && cached.size == info.Size() && cached.modTimeUnixNano == info.ModTime().UnixNano() {
 			continue
 		}
-		contents, stableInfo, err := readSearchFileSnapshot(filepath.Join(i.root, filepath.FromSlash(filePath)), info)
+		contents, stableInfo, err := readCatalogFileSnapshot(filepath.Join(i.root, filepath.FromSlash(filePath)), info)
 		if err != nil {
 			return fmt.Errorf("read knowledge search file %q: %w", filePath, err)
 		}
-		revision := searchContentRevision(contents)
+		revision := contentRevision(contents)
 		if exists && revision == cached.revision {
 			if _, err := i.db.ExecContext(ctx, `UPDATE knowledge_search_file SET size = ?, mod_time_unix_nano = ? WHERE file_path = ?`, stableInfo.Size(), stableInfo.ModTime().UnixNano(), filePath); err != nil {
 				return fmt.Errorf("refresh search metadata for %q: %w", filePath, err)
@@ -225,28 +222,4 @@ func collectSearchFiles(root string) (map[string]fs.FileInfo, error) {
 		return nil
 	})
 	return result, err
-}
-
-func readSearchFileSnapshot(target string, initial fs.FileInfo) ([]byte, fs.FileInfo, error) {
-	before := initial
-	for attempt := 0; attempt < 2; attempt++ {
-		contents, err := os.ReadFile(target)
-		if err != nil {
-			return nil, nil, err
-		}
-		after, err := os.Stat(target)
-		if err != nil {
-			return nil, nil, err
-		}
-		if before.Size() == after.Size() && before.ModTime().UnixNano() == after.ModTime().UnixNano() {
-			return contents, after, nil
-		}
-		before = after
-	}
-	return nil, nil, errors.New("file kept changing while it was indexed")
-}
-
-func searchContentRevision(contents []byte) string {
-	digest := sha256.Sum256(contents)
-	return "sha256:" + hex.EncodeToString(digest[:])
 }

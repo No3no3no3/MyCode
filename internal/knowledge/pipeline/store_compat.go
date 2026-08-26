@@ -36,45 +36,16 @@ type ExistingUnitRef = knowledgeStore.ExistingUnitRef
 type ExistingProjectRef = knowledgeStore.ExistingProjectRef
 
 type KnowledgeIndex = knowledgeStore.KnowledgeIndex
-type KnowledgeLoader = knowledgeStore.KnowledgeLoader
-type LoadedUnit = knowledgeStore.LoadedUnit
-type LoadedProject = knowledgeStore.LoadedProject
-
-func ScanKnowledgeCatalog(root string) (KnowledgeCatalog, error) {
-	return knowledgeStore.ScanKnowledgeCatalog(root)
-}
-
-func OpenKnowledgeIndex(root string) (*KnowledgeIndex, error) {
-	return knowledgeStore.OpenKnowledgeIndex(root)
-}
-
-func NewKnowledgeLoader(index *KnowledgeIndex) (*KnowledgeLoader, error) {
-	return knowledgeStore.NewKnowledgeLoader(index)
-}
-
-func RebuildKnowledgeIndex(root string, catalog KnowledgeCatalog) error {
-	return knowledgeStore.RebuildKnowledgeIndex(root, catalog)
-}
 
 type MarkdownChangeKind = knowledgeStore.MarkdownChangeKind
 
 const (
-	ChangeTopicUnit       = knowledgeStore.ChangeTopicUnit
-	ChangeInboxUnit       = knowledgeStore.ChangeInboxUnit
-	ChangeProjectState    = knowledgeStore.ChangeProjectState
-	MarkdownWriterVersion = knowledgeStore.MarkdownWriterVersion
+	ChangeTopicUnit    = knowledgeStore.ChangeTopicUnit
+	ChangeInboxUnit    = knowledgeStore.ChangeInboxUnit
+	ChangeProjectState = knowledgeStore.ChangeProjectState
 )
 
 var ErrMarkdownRevisionConflict = knowledgeStore.ErrMarkdownRevisionConflict
 
 type MarkdownChangeSet = knowledgeStore.MarkdownChangeSet
 type MarkdownChange = knowledgeStore.MarkdownChange
-type MarkdownWriter = knowledgeStore.MarkdownWriter
-
-func NewMarkdownWriter(root string) (*MarkdownWriter, error) {
-	return knowledgeStore.NewMarkdownWriter(root)
-}
-
-func contentRevision(contents []byte) string {
-	return knowledgeStore.ContentRevision(contents)
-}

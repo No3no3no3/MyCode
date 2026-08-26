@@ -80,20 +80,6 @@ func RenderTranscript(entries []TranscriptEntry, scrollOffset, windowSize int) s
 	return out
 }
 
-func GetTranscriptMaxScrollOffset(entries []TranscriptEntry, windowSize int) int {
-	if len(entries) == 0 {
-		return 0
-	}
-	if windowSize < 4 {
-		windowSize = 8
-	}
-	max := len(renderTranscriptLines(entries)) - windowSize
-	if max < 0 {
-		return 0
-	}
-	return max
-}
-
 func RenderSlashMenu(commands []SlashCommand, selectedIndex int) string {
 	if len(commands) == 0 {
 		return ansiDim + "no matching slash commands" + ansiReset

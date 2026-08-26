@@ -3,13 +3,15 @@ package pipeline
 import (
 	"context"
 	"fmt"
+
+	knowledgeStore "mycode/internal/knowledge/store"
 )
 
 const maxResolverRefreshAttempts = 1
 
 func (p *KnowledgePipeline) loadResolvedUnits(ctx context.Context, fragments []UnitFragment, groups []UnitGroup, index *KnowledgeIndex) ([]UnitGroup, map[string]string, error) {
 	for attempt := 0; ; attempt++ {
-		loader, err := NewKnowledgeLoader(index)
+		loader, err := knowledgeStore.NewKnowledgeLoader(index)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -45,7 +47,7 @@ func (p *KnowledgePipeline) loadResolvedUnits(ctx context.Context, fragments []U
 
 func (p *KnowledgePipeline) loadResolvedProjects(ctx context.Context, fragments []UnitFragment, groups []ProjectGroup, index *KnowledgeIndex) ([]ProjectGroup, map[string]ProjectState, error) {
 	for attempt := 0; ; attempt++ {
-		loader, err := NewKnowledgeLoader(index)
+		loader, err := knowledgeStore.NewKnowledgeLoader(index)
 		if err != nil {
 			return nil, nil, err
 		}

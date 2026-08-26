@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	knowledgeStore "mycode/internal/knowledge/store"
 )
 
 func TestMarkdownWriterReplacesOnlyTargetH3AndMergesSameFileChanges(t *testing.T) {
@@ -17,7 +19,7 @@ func TestMarkdownWriterReplacesOnlyTargetH3AndMergesSameFileChanges(t *testing.T
 	if err := os.WriteFile(topicPath, []byte(original), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	writer, err := NewMarkdownWriter(root)
+	writer, err := knowledgeStore.NewMarkdownWriter(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +48,7 @@ func TestMarkdownWriterReplacesOnlyTargetH3AndMergesSameFileChanges(t *testing.T
 	if strings.Contains(got, "旧正文。") {
 		t.Fatalf("old target body remains:\n%s", got)
 	}
-	catalog, err := ScanKnowledgeCatalog(root)
+	catalog, err := knowledgeStore.ScanKnowledgeCatalog(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +59,7 @@ func TestMarkdownWriterReplacesOnlyTargetH3AndMergesSameFileChanges(t *testing.T
 
 func TestMarkdownWriterCreatesTopicAndRerunReplacesWithoutDuplicateH3(t *testing.T) {
 	root := t.TempDir()
-	writer, _ := NewMarkdownWriter(root)
+	writer, _ := knowledgeStore.NewMarkdownWriter(root)
 	set := MarkdownChangeSet{FilePath: "topics/redis.md", Changes: []MarkdownChange{{Kind: ChangeTopicUnit, DocumentTitle: "Redis", Category: "一致性", UnitTitle: "缓存一致性", BodyMarkdown: "第一版。"}}}
 	if err := writer.Apply([]MarkdownChangeSet{set}); err != nil {
 		t.Fatal(err)
@@ -78,7 +80,7 @@ func TestMarkdownWriterCreatesTopicAndRerunReplacesWithoutDuplicateH3(t *testing
 
 func TestMarkdownWriterRendersCompleteProjectState(t *testing.T) {
 	root := t.TempDir()
-	writer, _ := NewMarkdownWriter(root)
+	writer, _ := knowledgeStore.NewMarkdownWriter(root)
 	state := ProjectState{
 		Overview:  "正在实现知识沉淀管线。",
 		Knowledge: []ProjectKnowledge{{UnitTitle: "语料选择", BodyMarkdown: "条目绑定完整 Turn。"}},
@@ -103,7 +105,7 @@ func TestMarkdownWriterRendersCompleteProjectState(t *testing.T) {
 			t.Fatalf("project output missing %q:\n%s", expected, got)
 		}
 	}
-	if _, err := ScanKnowledgeCatalog(root); err != nil {
+	if _, err := knowledgeStore.ScanKnowledgeCatalog(root); err != nil {
 		t.Fatalf("written project cannot be rescanned: %v", err)
 	}
 }
@@ -133,7 +135,7 @@ func TestMarkdownWriterLeavesOriginalOnInvalidChangeSet(t *testing.T) {
 	if err := os.WriteFile(topicPath, []byte(original), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	writer, _ := NewMarkdownWriter(root)
+	writer, _ := knowledgeStore.NewMarkdownWriter(root)
 	set := MarkdownChangeSet{FilePath: "topics/mysql.md", Changes: []MarkdownChange{{Kind: ChangeTopicUnit, DocumentTitle: "MySQL", Category: "索引", UnitTitle: "联合索引", BodyMarkdown: "## 越界"}}}
 	if err := writer.Apply([]MarkdownChangeSet{set}); err == nil {
 		t.Fatal("expected invalid body error")
@@ -149,7 +151,7 @@ func TestMarkdownWriterLeavesOriginalOnInvalidChangeSet(t *testing.T) {
 
 func TestMarkdownWriterRendersInboxWithoutComposer(t *testing.T) {
 	root := t.TempDir()
-	writer, _ := NewMarkdownWriter(root)
+	writer, _ := knowledgeStore.NewMarkdownWriter(root)
 	fragment := testUnitFragment("fragment-inbox", "临时整理", "目标不明确", "一条待归类知识", "message-inbox")
 	fragment.Destination.Type = DestinationInbox
 	group := UnitGroup{Destination: fragment.Destination, UnitTitle: fragment.UnitTitle, Fragments: []UnitFragment{fragment}}

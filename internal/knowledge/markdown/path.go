@@ -93,7 +93,7 @@ func BuildNoteRelativePath(noteType NoteType, name string) (string, error) {
 	return relativePath, nil
 }
 
-// ParseNoteRelativePath 校验相对路径结构，并从 topics、projects 或 inbox 目录解析笔记类型。
+// ParseNoteRelativePath 校验相对路径结构，返回 topics、projects 或 inbox 目录解析笔记类型。
 // V1 只允许“目录/规范文件名.md”两层结构，不允许嵌套目录。
 func ParseNoteRelativePath(relativePath string) (NoteType, error) {
 	// 知识库内部统一使用“/”，并拒绝空路径和 Windows 分隔符混用。

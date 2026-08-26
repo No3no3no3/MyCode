@@ -2,8 +2,6 @@ package pipeline
 
 import "fmt"
 
-const UnitFragmentDeduperVersion = "unit-fragment-deduper-v1"
-
 // DeduplicateUnitFragments 按 FragmentID 去重，保留首次出现的 Fragment。
 // UnitTitle 和内容相同不足以证明两个 Fragment 属于同一个 Unit。
 func DeduplicateUnitFragments(fragments []UnitFragment) ([]UnitFragment, error) {

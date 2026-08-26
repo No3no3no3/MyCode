@@ -8,11 +8,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	knowledgeStore "mycode/internal/knowledge/store"
 )
 
 func TestOpenKnowledgeIndexDoesNotReadUnchangedMarkdown(t *testing.T) {
 	root, notePath := writeCatalogTopicFixture(t, "索引", "联合索引", "旧正文。")
-	if _, err := OpenKnowledgeIndex(root); err != nil {
+	if _, err := knowledgeStore.OpenKnowledgeIndex(root); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(notePath, 0); err != nil {
@@ -20,7 +22,7 @@ func TestOpenKnowledgeIndexDoesNotReadUnchangedMarkdown(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(notePath, 0o644) })
 
-	index, err := OpenKnowledgeIndex(root)
+	index, err := knowledgeStore.OpenKnowledgeIndex(root)
 	if err != nil {
 		t.Fatalf("unchanged Markdown should be served from the lightweight cache: %v", err)
 	}
@@ -31,7 +33,7 @@ func TestOpenKnowledgeIndexDoesNotReadUnchangedMarkdown(t *testing.T) {
 
 func TestOpenKnowledgeIndexRepairsStaleCacheFromMarkdown(t *testing.T) {
 	root, notePath := writeCatalogTopicFixture(t, "索引", "联合索引", "旧正文。")
-	first, err := OpenKnowledgeIndex(root)
+	first, err := knowledgeStore.OpenKnowledgeIndex(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +47,7 @@ func TestOpenKnowledgeIndexRepairsStaleCacheFromMarkdown(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	repaired, err := OpenKnowledgeIndex(root)
+	repaired, err := knowledgeStore.OpenKnowledgeIndex(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,14 +62,14 @@ func TestOpenKnowledgeIndexRepairsStaleCacheFromMarkdown(t *testing.T) {
 
 func TestOpenKnowledgeIndexRebuildsCorruptDerivedCache(t *testing.T) {
 	root, _ := writeCatalogTopicFixture(t, "索引", "联合索引", "正文。")
-	if _, err := OpenKnowledgeIndex(root); err != nil {
+	if _, err := knowledgeStore.OpenKnowledgeIndex(root); err != nil {
 		t.Fatal(err)
 	}
 	cachePath := filepath.Join(root, ".mycode", "catalog-v1.json")
 	if err := os.WriteFile(cachePath, []byte("{not-json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	index, err := OpenKnowledgeIndex(root)
+	index, err := knowledgeStore.OpenKnowledgeIndex(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +80,7 @@ func TestOpenKnowledgeIndexRebuildsCorruptDerivedCache(t *testing.T) {
 
 func TestKnowledgeLoaderDistinguishesBodyAndResolverChanges(t *testing.T) {
 	root, notePath := writeCatalogTopicFixture(t, "索引", "联合索引", "旧正文。")
-	index, err := OpenKnowledgeIndex(root)
+	index, err := knowledgeStore.OpenKnowledgeIndex(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +92,7 @@ func TestKnowledgeLoaderDistinguishesBodyAndResolverChanges(t *testing.T) {
 	if err := os.WriteFile(notePath, []byte(bodyOnly), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	loader, _ := NewKnowledgeLoader(index)
+	loader, _ := knowledgeStore.NewKnowledgeLoader(index)
 	loaded, resolverChanged, err := loader.LoadUnit(ref)
 	if err != nil || resolverChanged {
 		t.Fatalf("body-only edit invalidated resolver binding: changed=%v err=%v", resolverChanged, err)
@@ -106,7 +108,7 @@ func TestKnowledgeLoaderDistinguishesBodyAndResolverChanges(t *testing.T) {
 	if err := os.WriteFile(notePath, []byte(identityEdit), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	loader, _ = NewKnowledgeLoader(index)
+	loader, _ = knowledgeStore.NewKnowledgeLoader(index)
 	_, resolverChanged, err = loader.LoadUnit(loaded.Ref)
 	if err != nil || !resolverChanged {
 		t.Fatalf("heading edit did not invalidate resolver projection: changed=%v err=%v", resolverChanged, err)
@@ -128,7 +130,7 @@ func TestKnowledgeLoaderLoadsLatestProjectStateWithoutReresolving(t *testing.T) 
 	if err := os.WriteFile(projectPath, []byte(project("旧概述。")), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	index, err := OpenKnowledgeIndex(root)
+	index, err := knowledgeStore.OpenKnowledgeIndex(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +141,7 @@ func TestKnowledgeLoaderLoadsLatestProjectStateWithoutReresolving(t *testing.T) 
 	if err := os.WriteFile(projectPath, []byte(project("用户修改后的概述。")), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	loader, _ := NewKnowledgeLoader(index)
+	loader, _ := knowledgeStore.NewKnowledgeLoader(index)
 	loaded, resolverChanged, err := loader.LoadProject(ref)
 	if err != nil || resolverChanged {
 		t.Fatalf("project state edit invalidated project identity: changed=%v err=%v", resolverChanged, err)
@@ -151,7 +153,7 @@ func TestKnowledgeLoaderLoadsLatestProjectStateWithoutReresolving(t *testing.T) 
 
 func TestPipelineReresolvesOnlyWhenResolverProjectionChanges(t *testing.T) {
 	root, notePath := writeCatalogTopicFixture(t, "索引", "联合索引", "旧正文。")
-	index, err := OpenKnowledgeIndex(root)
+	index, err := knowledgeStore.OpenKnowledgeIndex(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,16 +183,16 @@ func TestPipelineReresolvesOnlyWhenResolverProjectionChanges(t *testing.T) {
 
 func TestMarkdownWriterRejectsChangedBaseRevision(t *testing.T) {
 	root, notePath := writeCatalogTopicFixture(t, "索引", "联合索引", "旧正文。")
-	writer, err := NewMarkdownWriter(root)
+	writer, err := knowledgeStore.NewMarkdownWriter(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	base, err := os.ReadFile(notePath)
+	index, err := knowledgeStore.OpenKnowledgeIndex(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	set := MarkdownChangeSet{
-		FilePath: "topics/mysql.md", BaseRevision: contentRevision(base), CheckBaseRevision: true,
+		FilePath: "topics/mysql.md", BaseRevision: index.ContentRevision("topics/mysql.md"), CheckBaseRevision: true,
 		Changes: []MarkdownChange{{Kind: ChangeTopicUnit, DocumentTitle: "MySQL", Category: "索引", UnitTitle: "联合索引", BodyMarkdown: "Composer 正文。"}},
 	}
 	if err := os.WriteFile(notePath, []byte("# MySQL\n\n## 索引\n\n### 联合索引\n\n用户并发修改。\n"), 0o644); err != nil {

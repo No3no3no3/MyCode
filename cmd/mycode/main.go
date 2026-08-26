@@ -55,6 +55,7 @@ func run(ctx context.Context, argv []string) error {
 
 	runtime, runtimeErr := config.LoadRuntime(cwd)
 	toolRegistry := tools.Builtins(cwd, nil)
+	// 知识库根目录  项目启动目录 / knowledge
 	knowledgeRoot := filepath.Join(cwd, knowledgeMarkdown.KnowledgeDirectory)
 	knowledgeBackend, err := knowledgeStore.NewMarkdownKnowledgeStore(knowledgeRoot)
 	if err != nil {

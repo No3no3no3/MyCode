@@ -174,7 +174,7 @@ func (p *KnowledgePipeline) Run(ctx context.Context, conversations []UnifiedConv
 	}
 	result.MarkdownCommitted = true
 	result.CatalogIndexUpdated = true
-	knowledgeIndex, err := OpenKnowledgeIndex(p.root)
+	knowledgeIndex, err := knowledgeStore.OpenKnowledgeIndex(p.root)
 	if err != nil {
 		result.CatalogRepairNeeded = true
 		return result, fmt.Errorf("load committed knowledge catalog: %w", err)
@@ -190,7 +190,7 @@ func (p *KnowledgePipeline) plan(ctx context.Context, conversations []UnifiedCon
 	if len(conversations) == 0 {
 		return KnowledgePipelineResult{}, fmt.Errorf("conversations are required")
 	}
-	knowledgeIndex, err := OpenKnowledgeIndex(p.root)
+	knowledgeIndex, err := knowledgeStore.OpenKnowledgeIndex(p.root)
 	if err != nil {
 		return KnowledgePipelineResult{}, fmt.Errorf("open knowledge catalog index: %w", err)
 	}

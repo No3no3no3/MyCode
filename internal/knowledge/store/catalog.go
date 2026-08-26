@@ -182,15 +182,6 @@ func (c KnowledgeCatalog) ExistingUnits() []ExistingUnitRef {
 	return result
 }
 
-func (c KnowledgeCatalog) FindExistingUnit(id string) (ExistingUnitRef, bool) {
-	for _, unit := range c.ExistingUnits() {
-		if unit.ID == id {
-			return unit, true
-		}
-	}
-	return ExistingUnitRef{}, false
-}
-
 type parsedCatalogNote struct {
 	title      string
 	categories []CategoryEntry
