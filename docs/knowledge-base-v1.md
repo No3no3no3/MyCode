@@ -160,14 +160,14 @@ Inbox 不是永久分类。后续重新处理相关对话时，可以把内容�
 
 ## 6. Catalog 与身份
 
-正常运行从 `knowledge/.mycode/catalog-v1.json` 读取轻量 Catalog，并用文件 `size + mtime` 检查 freshness。只对新增、修改或删除的 Markdown 增量修复索引；缓存缺失、损坏或版本不兼容时才全量扫描：
+正常运行从 `knowledge/.mycode/catalog.json` 读取轻量 Catalog，并用文件 `size + mtime` 检查 freshness。只对新增、修改或删除的 Markdown 增量修复索引；缓存缺失、损坏或版本不兼容时才全量扫描：
 
 - H1 确定文档标题；
 - H2 确定 Category 或 Project 状态区；
 - H3 确定 Unit；
 - H3 正文不进入轻量 Catalog，Resolver 命中后再按需加载。
 
-内部 Unit ID 由文件路径、Category 和 Unit 标题稳定计算；Project ID 由文件路径和 Project H1 稳定计算。两者只用于 Resolver 白名单校验，不写入 Markdown。`catalog-v1.json` 是可删除、可重建的派生缓存，Markdown 仍是唯一事实源。
+内部 Unit ID 由文件路径、Category 和 Unit 标题稳定计算；Project ID 由文件路径和 Project H1 稳定计算。两者只用于 Resolver 白名单校验，不写入 Markdown。`catalog.json` 是可删除、可重建的派生缓存，Markdown 仍是唯一事实源。
 
 每个缓存文件项同时记录完整内容的 `ContentRevision` 和 Resolver 可见身份的 `ResolverRevision`。Loader 发现前者变化但后者不变时使用最新正文继续 Composer；只有 H1/H2/H3、路径或 Project 身份改变时，才刷新 Catalog 并重跑受影响的 Resolver。
 
@@ -184,7 +184,7 @@ Inbox 不是永久分类。后续重新处理相关对话时，可以把内容�
 5. 内容写入同目录临时文件；
 6. 重新解析并校验 H1/H2/H3、重复 Unit 和目标正文；
 7. 校验成功后原子替换正式文件；
-8. 增量刷新已写文件的 `catalog-v1.json` Entry，并生成 `index.md`。
+8. 增量刷新已写文件的 `catalog.json` Entry，并生成 `index.md`。
 
 失败时不把未通过校验的内容写入正式 Markdown。重复处理允许产生措辞调整，但不得追加重复 H3，不得改动未涉及的 Topic 区域。
 

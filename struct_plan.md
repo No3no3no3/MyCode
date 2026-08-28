@@ -29,7 +29,7 @@ UnifiedConversation[]
   -> Conversation Structurer V2
   -> UnitFragment[]
   -> FragmentID 精确去重
-  -> OpenKnowledgeIndex（metadata freshness + catalog-v1.json）
+  -> OpenKnowledgeIndex（metadata freshness + catalog.json）
   -> Topic: 代码唯一精确绑定 + Pending Unit Resolver
             -> 按需加载命中 H3 正文 -> Topic Unit Composer
   -> Project: 代码唯一精确绑定 + Pending Project Resolver
@@ -39,7 +39,7 @@ UnifiedConversation[]
   -> MarkdownChangeSet[]
   -> Markdown Writer
   -> knowledge/{topics,projects,inbox}/*.md
-  -> 增量刷新 catalog-v1.json + index.md
+  -> 增量刷新 catalog.json + index.md
 ```
 
 所有模型调用先完成，Writer 最后统一处理文件变化。模型不直接生成路径、byte span 或文件操作。
@@ -51,7 +51,7 @@ UnifiedConversation[]
 ```text
 knowledge/
 ├── index.md
-├── .mycode/catalog-v1.json（派生缓存，可删除重建）
+├── .mycode/catalog.json（派生缓存，可删除重建）
 ├── topics/*.md
 ├── projects/*.md
 └── inbox/*.md
@@ -61,7 +61,7 @@ knowledge/
 
 - Catalog 正常从轻量派生缓存读取，只增量解析元数据变化的 Markdown；
 - index.md 从 Catalog 确定性生成；
-- 不维护权威 JSON 索引，`catalog-v1.json` 不包含正文或 ProjectState；
+- 不维护权威 JSON 索引，`catalog.json` 不包含正文或 ProjectState；
 - 不保存跨批 TurnRefs；
 - 不保存会话快照；
 - 不保存 Fragment Ledger；
@@ -148,7 +148,7 @@ UnitFragment[]
 
 ## 7. Knowledge Catalog
 
-KnowledgeCatalog 从 `catalog-v1.json` 构建轻量内存视图：
+KnowledgeCatalog 从 `catalog.json` 构建轻量内存视图：
 
 ```go
 type KnowledgeCatalog struct {

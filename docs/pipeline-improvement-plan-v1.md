@@ -74,7 +74,7 @@
 
 KnowledgeCatalog、`index.md` 和未来 MOC 均可从 Markdown 重建，不成为第二份知识数据库。
 
-`knowledge/.mycode/catalog-v1.json` 是派生缓存，不是权威状态。正常运行先用 `size + mtime` 检查 freshness，只重新解析新增、修改或删除的文件；缓存缺失、损坏或版本不兼容时从 Markdown 全量重建。Resolver 只读取轻量 H1/H2/H3 身份，正文和 ProjectState 在目标命中后由 Loader 按需读取。
+`knowledge/.mycode/catalog.json` 是派生缓存，不是权威状态。正常运行先用 `size + mtime` 检查 freshness，只重新解析新增、修改或删除的文件；缓存缺失、损坏或版本不兼容时从 Markdown 全量重建。Resolver 只读取轻量 H1/H2/H3 身份，正文和 ProjectState 在目标命中后由 Loader 按需读取。
 
 ### 2.2 每条结构化内容绑定完整 TurnRefs
 
@@ -307,7 +307,7 @@ UnitTitle 是 Structurer 的模型输出。即使两个 Fragment 的 Destination
 
 ### 4.6 KnowledgeCatalog
 
-KnowledgeCatalog 从 `catalog-v1.json` 形成轻量内存视图：
+KnowledgeCatalog 从 `catalog.json` 形成轻量内存视图：
 
     type KnowledgeCatalog struct {
         Topics   []TopicCatalogEntry
@@ -786,7 +786,7 @@ Project Writer：
 - `conversation_structurer*.go`：Sourced Item + TurnRefs；
 - `internal/conversation/corpus.go`：批内完整 Turn 注册与恢复；
 - `unit_fragment_deduper.go`：只做批内 FragmentID 精确去重；
-- `catalog_index.go`：`catalog-v1.json`、元数据 freshness check 和增量索引修复；
+- `catalog_index.go`：`catalog.json`、元数据 freshness check 和增量索引修复；
 - `catalog_loader.go`：命中 Unit 正文与 ProjectState 强 revision 校验和按需加载；
 - `unit_resolver.go`：批量语义归并和既有 Unit 白名单绑定；
 - `project_resolver.go`：近义项目身份归一和已有 Project H1 绑定；
@@ -806,7 +806,7 @@ Project Writer：
 
 ### 8.3 当前版本不包含
 
-- 权威 JSON 索引或第二份知识状态；`catalog-v1.json` 仅为可删除、可重建的派生缓存；
+- 权威 JSON 索引或第二份知识状态；`catalog.json` 仅为可删除、可重建的派生缓存；
 - 跨批 TurnRefs、会话快照或 Fragment Ledger；
 - HTML 管理标记和持久 ItemID；
 - 并行双写或历史格式迁移；

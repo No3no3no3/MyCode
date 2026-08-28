@@ -199,6 +199,7 @@ func buildProjectStateResolverInput(destination Destination, existing ProjectSta
 	itemsByID := make(map[string]any)
 	refs := make([]SourceTurnRef, 0)
 	seenRefs := make(map[string]struct{})
+	//  收集证据引用
 	addRefs := func(values []SourceTurnRef) {
 		for _, ref := range values {
 			if _, duplicate := seenRefs[ref.Key()]; duplicate {
@@ -208,6 +209,7 @@ func buildProjectStateResolverInput(destination Destination, existing ProjectSta
 			refs = append(refs, ref)
 		}
 	}
+	// addExisting 添加旧状态
 	addExisting := func(id string, kind projectStateItemKind, content, reason, status string, value any) error {
 		if _, duplicate := itemsByID[id]; duplicate {
 			return fmt.Errorf("state item %q is duplicated", id)
@@ -216,6 +218,7 @@ func buildProjectStateResolverInput(destination Destination, existing ProjectSta
 		candidates = append(candidates, projectStateCandidate{ItemID: id, Kind: kind, Origin: "existing", Content: content, Reason: reason, Status: status, TurnRefs: []SourceTurnRef{}, Position: projectStateItemPosition{LatestTurnIndex: -1, globalOrder: len(candidates)}})
 		return nil
 	}
+	// 添加本批增量
 	addBatch := func(id string, kind projectStateItemKind, content, reason, status string, turnRefs []SourceTurnRef, value any) error {
 		if _, duplicate := itemsByID[id]; duplicate {
 			return fmt.Errorf("state item %q is duplicated", id)
@@ -286,6 +289,7 @@ func buildProjectStateResolverInput(destination Destination, existing ProjectSta
 	return projectStateResolverInput{Destination: destination, Candidates: candidates, Sources: sources}, itemsByID, nil
 }
 
+// 这个状态条目的“最新证据坐标”
 func latestProjectStateItemPosition(corpus *BatchCorpus, refs []SourceTurnRef) (projectStateItemPosition, error) {
 	if len(refs) == 0 {
 		return projectStateItemPosition{}, fmt.Errorf("turn refs are required")
@@ -376,7 +380,9 @@ func decodeAndValidateProjectStateResolution(raw json.RawMessage, candidates []p
 	if output.DecisionLineages == nil || output.TaskLineages == nil || output.ProgressLineages == nil || output.QuestionLineages == nil {
 		return ResolvedProjectState{}, fmt.Errorf("all lineage collections must be arrays")
 	}
+	//根据 ID 查 Candidate 的来源和时间位置；
 	candidateByID := make(map[string]projectStateCandidate, len(candidates))
+	// 确定每种类型允许出现哪些 ID。
 	byKind := make(map[projectStateItemKind][]string)
 	for _, candidate := range candidates {
 		candidateByID[candidate.ItemID] = candidate

@@ -65,7 +65,7 @@ func TestOpenKnowledgeIndexRebuildsCorruptDerivedCache(t *testing.T) {
 	if _, err := knowledgeStore.OpenKnowledgeIndex(root); err != nil {
 		t.Fatal(err)
 	}
-	cachePath := filepath.Join(root, ".mycode", "catalog-v1.json")
+	cachePath := filepath.Join(root, ".mycode", "catalog.json")
 	if err := os.WriteFile(cachePath, []byte("{not-json"), 0o644); err != nil {
 		t.Fatal(err)
 	}

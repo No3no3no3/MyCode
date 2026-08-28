@@ -44,8 +44,6 @@ type KnowledgeStore interface {
 	Apply(ctx context.Context, changes []MarkdownChangeSet) error
 }
 
-// MarkdownKnowledgeStore composes authoritative Markdown reads and writes with
-// the derived FTS5 search index.
 type MarkdownKnowledgeStore struct {
 	root   string
 	writer *MarkdownWriter

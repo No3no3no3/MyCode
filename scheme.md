@@ -63,14 +63,14 @@ Reader
 ```text
 knowledge/
 ├── index.md
-├── .mycode/catalog-v1.json
+├── .mycode/catalog.json
 ├── topics/
 ├── projects/
 └── inbox/
 ```
 
 - Catalog 缓存和 index.md 都可从 Markdown 重建。
-- `catalog-v1.json` 是不含正文和 ProjectState 的派生缓存，不是第二份权威知识状态。
+- `catalog.json` 是不含正文和 ProjectState 的派生缓存，不是第二份权威知识状态。
 - 不保存跨批 TurnRefs、会话快照或 Fragment Ledger。
 - 最终 Markdown 不写内部 ItemID、TurnRefs 或 HTML 管理标记。
 

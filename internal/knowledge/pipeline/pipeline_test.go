@@ -65,7 +65,7 @@ func TestKnowledgeAssimilationPlansBeforeCommitAndRebuildsIndexes(t *testing.T) 
 	if !strings.Contains(string(index), "[MySQL](topics/mysql.md)") {
 		t.Fatalf("index was not rebuilt:\n%s", index)
 	}
-	catalogCache, err := os.ReadFile(filepath.Join(root, ".mycode", "catalog-v1.json"))
+	catalogCache, err := os.ReadFile(filepath.Join(root, ".mycode", "catalog.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

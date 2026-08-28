@@ -11,7 +11,7 @@ import (
 
 func TestStructureWindowsBoundsConcurrencyAndPreservesOrder(t *testing.T) {
 	structurer := newControlledStructurer(3)
-	pipeline := &KnowledgePipeline{structurer: structurer, structureConcurrency: 2}
+	pipeline := &KnowledgePipeline{structurer: structurer, modelConcurrency: 2}
 	jobs := testStructureJobs(3)
 
 	type outcome struct {
@@ -63,7 +63,7 @@ func TestStructureWindowsBoundsConcurrencyAndPreservesOrder(t *testing.T) {
 }
 
 func TestStructureWindowsSkipsEmptyWindows(t *testing.T) {
-	pipeline := &KnowledgePipeline{structurer: emptyWindowStructurer{}, structureConcurrency: 3}
+	pipeline := &KnowledgePipeline{structurer: emptyWindowStructurer{}, modelConcurrency: 3}
 	fragments, err := pipeline.structureWindows(context.Background(), testStructureJobs(3))
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestStructureWindowsCancelsPeersAfterFailure(t *testing.T) {
 		firstStarted:  make(chan struct{}),
 		firstCanceled: make(chan struct{}),
 	}
-	pipeline := &KnowledgePipeline{structurer: structurer, structureConcurrency: 2}
+	pipeline := &KnowledgePipeline{structurer: structurer, modelConcurrency: 2}
 
 	_, err := pipeline.structureWindows(context.Background(), testStructureJobs(3))
 	if !errors.Is(err, boom) {
@@ -102,7 +102,7 @@ func TestStructureWindowsCancelsPeersAfterFailure(t *testing.T) {
 func TestStructureWindowsPropagatesParentCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	pipeline := &KnowledgePipeline{structurer: panicStructurer{}, structureConcurrency: 2}
+	pipeline := &KnowledgePipeline{structurer: panicStructurer{}, modelConcurrency: 2}
 
 	_, err := pipeline.structureWindows(ctx, testStructureJobs(2))
 	if !errors.Is(err, context.Canceled) {

@@ -8,7 +8,7 @@ import (
 )
 
 // ScanKnowledgeCatalog is the explicit full-rebuild path. Normal callers use
-// OpenKnowledgeIndex, which reads unchanged identities from catalog-v1.json and
+// OpenKnowledgeIndex, which reads unchanged identities from catalog.json and
 // reparses only added or modified Markdown files.
 func ScanKnowledgeCatalog(root string) (KnowledgeCatalog, error) {
 	index, err := rebuildKnowledgeIndexCache(root)

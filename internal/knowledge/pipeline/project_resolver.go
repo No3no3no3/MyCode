@@ -109,6 +109,7 @@ const projectResolverPrompt = `你是个人 AI 对话知识库的 Project Resolv
 
 只返回符合 Schema 的 JSON。`
 
+// 负责判断这些 Fragment 属于哪个项目
 func (r *ProjectResolver) Resolve(ctx context.Context, fragments []UnitFragment, catalog KnowledgeCatalog) ([]ProjectGroup, error) {
 	fragments, err := DeduplicateUnitFragments(fragments)
 	if err != nil {

@@ -71,12 +71,12 @@ type ProjectProgress struct {
 }
 
 type ProjectState struct {
-	Overview    string             `json:"overview"`
-	Knowledge   []ProjectKnowledge `json:"knowledge"`
-	Decisions   []Decision         `json:"decisions"`
-	Tasks       []Task             `json:"tasks"`
-	Progress    []ProjectProgress  `json:"progress"`
-	Questions   []string           `json:"questions"`
+	Overview    string             `json:"overview"`  //项目概述
+	Knowledge   []ProjectKnowledge `json:"knowledge"` //核心知识
+	Decisions   []Decision         `json:"decisions"` // 已决定方案
+	Tasks       []Task             `json:"tasks"`     // 下一步
+	Progress    []ProjectProgress  `json:"progress"`  //当前进度
+	Questions   []string           `json:"questions"` //待解决问题
 	UsedItemIDs []string           `json:"used_item_ids"`
 }
 

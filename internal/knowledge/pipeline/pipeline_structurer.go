@@ -4,10 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 )
-
-const defaultStructureConcurrency = 3
 
 type structureWindowJob struct {
 	conversationIndex int
@@ -16,68 +13,17 @@ type structureWindowJob struct {
 }
 
 func (p *KnowledgePipeline) structureWindows(ctx context.Context, jobs []structureWindowJob) ([]UnitFragment, error) {
-	if len(jobs) == 0 {
-		return []UnitFragment{}, nil
-	}
-
-	workerCount := p.structureConcurrency
-	if workerCount <= 0 {
-		workerCount = defaultStructureConcurrency
-	}
-	if workerCount > len(jobs) {
-		workerCount = len(jobs)
-	}
-
-	workCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-
-	jobIndexes := make(chan int)
-	results := make([][]UnitFragment, len(jobs))
-
-	var workers sync.WaitGroup
-	workers.Add(workerCount)
-	for workerIndex := 0; workerIndex < workerCount; workerIndex++ {
-		go func() {
-			defer workers.Done()
-			for {
-				select {
-				case <-workCtx.Done():
-					return
-				case jobIndex, ok := <-jobIndexes:
-					if !ok {
-						return
-					}
-					if workCtx.Err() != nil {
-						return
-					}
-
-					job := jobs[jobIndex]
-					items, err := p.structurer.Structure(workCtx, job.window)
-					if errors.Is(err, ErrNoUnitFragments) {
-						continue
-					}
-					if err != nil {
-						cancel(fmt.Errorf("conversations[%d].windows[%d]: %w", job.conversationIndex, job.windowIndex, err))
-						return
-					}
-					results[jobIndex] = items
-				}
-			}
-		}()
-	}
-
-sendJobs:
-	for jobIndex := range jobs {
-		select {
-		case jobIndexes <- jobIndex:
-		case <-workCtx.Done():
-			break sendJobs
+	results, err := runOrderedJobs(ctx, p.modelConcurrency, jobs, func(ctx context.Context, _ int, job structureWindowJob) ([]UnitFragment, error) {
+		items, err := p.structurer.Structure(ctx, job.window)
+		if errors.Is(err, ErrNoUnitFragments) {
+			return []UnitFragment{}, nil
 		}
-	}
-	close(jobIndexes)
-	workers.Wait()
-
-	if err := context.Cause(workCtx); err != nil {
+		if err != nil {
+			return nil, fmt.Errorf("conversations[%d].windows[%d]: %w", job.conversationIndex, job.windowIndex, err)
+		}
+		return items, nil
+	})
+	if err != nil {
 		return nil, err
 	}
 

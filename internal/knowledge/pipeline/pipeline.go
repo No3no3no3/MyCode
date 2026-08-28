@@ -11,17 +11,17 @@ import (
 )
 
 type KnowledgePipeline struct {
-	root                 string
-	structurer           ConversationStructurer
-	structureConcurrency int
-	resolver             *UnitResolver
-	projectResolver      *ProjectResolver
-	stateResolver        *ProjectStateResolver
-	topic                *TopicUnitComposer
-	project              *ProjectStateSynthesizer
-	reviser              *ProposalReviser
-	store                knowledgeStore.KnowledgeStore
-	closeStore           func() error
+	root             string
+	structurer       ConversationStructurer
+	modelConcurrency int
+	resolver         *UnitResolver
+	projectResolver  *ProjectResolver
+	stateResolver    *ProjectStateResolver
+	topic            *TopicUnitComposer
+	project          *ProjectStateSynthesizer
+	reviser          *ProposalReviser
+	store            knowledgeStore.KnowledgeStore
+	closeStore       func() error
 }
 
 type KnowledgeProposal struct {
@@ -105,7 +105,7 @@ func newKnowledgePipeline(root string, generator message.StructuredGenerator, ba
 		return nil, err
 	}
 	return &KnowledgePipeline{
-		root: filepath.Clean(root), structurer: structurer, structureConcurrency: defaultStructureConcurrency,
+		root: filepath.Clean(root), structurer: structurer, modelConcurrency: defaultModelConcurrency,
 		resolver: resolver, projectResolver: projectResolver,
 		stateResolver: stateResolver, topic: topic, project: project, reviser: reviser, store: backend,
 	}, nil
@@ -243,6 +243,7 @@ func (p *KnowledgePipeline) plan(ctx context.Context, conversations []UnifiedCon
 	if err != nil {
 		return KnowledgePipelineResult{}, fmt.Errorf("resolve project fragments: %w", err)
 	}
+	// 读取已存在的 Unit 和 Project，按需加载已经存在的正文
 	groups, existingBodies, err := p.loadResolvedUnits(ctx, unitFragments, groups, knowledgeIndex)
 	if err != nil {
 		return KnowledgePipelineResult{}, err
@@ -253,8 +254,7 @@ func (p *KnowledgePipeline) plan(ctx context.Context, conversations []UnifiedCon
 	}
 	catalog = knowledgeIndex.Catalog()
 
-	changeSets := make([]MarkdownChangeSet, 0, len(groups)+len(projectGroups))
-	for index, group := range groups {
+	unitChangeSets, err := runOrderedJobs(ctx, p.modelConcurrency, groups, func(ctx context.Context, index int, group UnitGroup) (MarkdownChangeSet, error) {
 		switch group.Destination.Type {
 		case DestinationTopic:
 			existingBody := ""
@@ -263,43 +263,56 @@ func (p *KnowledgePipeline) plan(ctx context.Context, conversations []UnifiedCon
 			}
 			draft, err := p.topic.Compose(ctx, group, existingBody, corpus)
 			if err != nil {
-				return KnowledgePipelineResult{}, fmt.Errorf("compose topic unit %d: %w", index, err)
+				return MarkdownChangeSet{}, fmt.Errorf("compose topic unit %d: %w", index, err)
 			}
 			set, err := BuildTopicChangeSet(group, draft)
 			if err != nil {
-				return KnowledgePipelineResult{}, fmt.Errorf("build topic change %d: %w", index, err)
+				return MarkdownChangeSet{}, fmt.Errorf("build topic change %d: %w", index, err)
 			}
 			set.BaseRevision, set.CheckBaseRevision = knowledgeIndex.ContentRevision(set.FilePath), true
-			changeSets = append(changeSets, set)
+			return set, nil
 		case DestinationInbox:
 			set, err := BuildInboxChangeSet(group)
 			if err != nil {
-				return KnowledgePipelineResult{}, fmt.Errorf("build inbox change %d: %w", index, err)
+				return MarkdownChangeSet{}, fmt.Errorf("build inbox change %d: %w", index, err)
 			}
 			set.BaseRevision, set.CheckBaseRevision = knowledgeIndex.ContentRevision(set.FilePath), true
-			changeSets = append(changeSets, set)
+			return set, nil
+		default:
+			return MarkdownChangeSet{}, fmt.Errorf("build unit change %d: unsupported destination type %q", index, group.Destination.Type)
 		}
+	})
+	if err != nil {
+		return KnowledgePipelineResult{}, err
 	}
-	for _, group := range projectGroups {
+
+	projectChangeSets, err := runOrderedJobs(ctx, p.modelConcurrency, projectGroups, func(ctx context.Context, _ int, group ProjectGroup) (MarkdownChangeSet, error) {
 		existingState := emptyProjectState()
 		if group.ExistingProject != nil {
 			existingState = cloneProjectState(existingProjects[group.ExistingProject.ID])
 		}
 		currentState, err := p.stateResolver.Resolve(ctx, group.Destination, existingState, group.Fragments, corpus)
 		if err != nil {
-			return KnowledgePipelineResult{}, fmt.Errorf("resolve project state %q: %w", group.Destination.Name, err)
+			return MarkdownChangeSet{}, fmt.Errorf("resolve project state %q: %w", group.Destination.Name, err)
 		}
 		state, err := p.project.Synthesize(ctx, group.Destination, existingState, group.Fragments, currentState, corpus)
 		if err != nil {
-			return KnowledgePipelineResult{}, fmt.Errorf("synthesize project %q: %w", group.Destination.Name, err)
+			return MarkdownChangeSet{}, fmt.Errorf("synthesize project %q: %w", group.Destination.Name, err)
 		}
 		set, err := BuildProjectChangeSet(group.Destination, group.ExistingProject, state)
 		if err != nil {
-			return KnowledgePipelineResult{}, fmt.Errorf("build project change %q: %w", group.Destination.Name, err)
+			return MarkdownChangeSet{}, fmt.Errorf("build project change %q: %w", group.Destination.Name, err)
 		}
 		set.BaseRevision, set.CheckBaseRevision = knowledgeIndex.ContentRevision(set.FilePath), true
-		changeSets = append(changeSets, set)
+		return set, nil
+	})
+	if err != nil {
+		return KnowledgePipelineResult{}, err
 	}
+
+	changeSets := make([]MarkdownChangeSet, 0, len(unitChangeSets)+len(projectChangeSets))
+	changeSets = append(changeSets, unitChangeSets...)
+	changeSets = append(changeSets, projectChangeSets...)
 
 	return KnowledgePipelineResult{Fragments: fragments, Groups: groups, ProjectGroups: projectGroups, ChangeSets: changeSets, Catalog: catalog}, nil
 }

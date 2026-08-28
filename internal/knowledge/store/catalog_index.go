@@ -18,7 +18,7 @@ import (
 
 const (
 	catalogIndexVersion = 1
-	catalogIndexPath    = ".mycode/catalog-v1.json"
+	catalogIndexPath    = ".mycode/catalog.json"
 )
 
 type catalogFileRecord struct {
@@ -194,7 +194,7 @@ func (i *KnowledgeIndex) save() error {
 	}
 	payload = append(payload, '\n')
 	directory := filepath.Join(i.root, ".mycode")
-	temporary, err := os.CreateTemp(directory, ".catalog-v1-*.json")
+	temporary, err := os.CreateTemp(directory, ".catalog-*.json")
 	if err != nil {
 		return err
 	}
@@ -214,6 +214,7 @@ func (i *KnowledgeIndex) save() error {
 	return os.Rename(temporaryPath, filepath.Join(i.root, filepath.FromSlash(catalogIndexPath)))
 }
 
+// 读取已持久化的 catalog.json 索引文件，返回索引内容、是否可用、错误信息
 func readPersistedCatalogIndex(root string) (persistedCatalogIndex, bool, error) {
 	path := filepath.Join(root, filepath.FromSlash(catalogIndexPath))
 	contents, err := os.ReadFile(path)

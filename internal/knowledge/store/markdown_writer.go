@@ -45,8 +45,7 @@ func NewMarkdownWriter(root string) (*MarkdownWriter, error) {
 	return &MarkdownWriter{root: filepath.Clean(root)}, nil
 }
 
-// Apply stages and validates every file before replacing any target, so
-// malformed Markdown never replaces a valid note.
+// Apply 将多个 MarkdownChangeSet 应用到知识库根目录下的 Markdown 文件中。
 func (w *MarkdownWriter) Apply(changeSets []MarkdownChangeSet) error {
 	if w == nil {
 		return fmt.Errorf("markdown writer is required")
@@ -153,6 +152,7 @@ func fileContentRevision(target string) (string, error) {
 	return contentRevision(contents), nil
 }
 
+// 把多个 MarkdownChangeSet 按 FilePath 合并成“每个 Markdown 文件一个 ChangeSet”
 func mergeMarkdownChangeSets(changeSets []MarkdownChangeSet) (map[string]MarkdownChangeSet, []string, error) {
 	merged := make(map[string]MarkdownChangeSet)
 	order := make([]string, 0)

@@ -60,7 +60,7 @@ func TestKnowledgeCatalogKeepsTopicIdentityLightAndLoadsBodyOnDemand(t *testing.
 	if !strings.Contains(loaded.BodyMarkdown, "#### 边界") || !strings.Contains(loaded.BodyMarkdown, "# 不是标题") {
 		t.Fatalf("H4 or fenced content was lost: %q", loaded.BodyMarkdown)
 	}
-	cache, err := os.ReadFile(filepath.Join(root, ".mycode", "catalog-v1.json"))
+	cache, err := os.ReadFile(filepath.Join(root, ".mycode", "catalog.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
